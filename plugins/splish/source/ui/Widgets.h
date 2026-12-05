@@ -91,14 +91,14 @@ public:
         }
 
         const auto idx = Splish::arpIndices (type, numTones, steps, 1);
-        juce::Path line;
+        juce::Path walk;
         for (int s = 0; s < (int) idx.size(); ++s)
         {
             const auto p = pos (s, idx[(size_t) s]);
-            if (s == 0) line.startNewSubPath (p); else line.lineTo (p);
+            if (s == 0) walk.startNewSubPath (p); else walk.lineTo (p);
         }
         g.setColour (col.withAlpha (0.45f));
-        g.strokePath (line, juce::PathStrokeType (1.0f));
+        g.strokePath (walk, juce::PathStrokeType (1.0f));
         g.setColour (col);
         for (int s = 0; s < (int) idx.size(); ++s)
             g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (pos (s, idx[(size_t) s])));
