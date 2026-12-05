@@ -138,4 +138,9 @@ struct Pattern
 
 Pattern generate (const SplishParams&, const ClipSpec&);
 
+// The tone index (0..numTones-1) each of the first `count` notes plays for an
+// arp type. Empty for Chord (all tones at once). Used by the generator and
+// by the editor's pattern preview.
+std::vector<int> arpIndices (ArpType, int numTones, int count, std::uint32_t seed);
+
 } // namespace Splish

@@ -67,6 +67,7 @@ private:
     juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {};
     juce::TextButton *scUp {}, *scDown {}, *scBi {};
     DiceButton dice;
+    ArpPreview arpPreview;
     // key follow
     juce::TextButton *kfOff {}, *kfDia {}, *kfChr {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};
     // piano roll overlays

@@ -1,5 +1,6 @@
 #include "music.h"
 #include <algorithm>
+#include <cmath>
 
 namespace Splish
 {
@@ -146,6 +147,25 @@ const char* arpTypeName (ArpType t)
         case ArpType::ThumbUp:       return "Thumb Up";
         case ArpType::Random:        return "Random";
         case ArpType::Chord:         return "Chord";
+        case ArpType::DownAndUp:     return "Down & Up";
+        case ArpType::PinkyUpDown:   return "Pinky UpDown";
+        case ArpType::ThumbUpDown:   return "Thumb UpDown";
+        case ArpType::RandomOther:   return "Random Other";
+        case ArpType::RandomOnce:    return "Random Once";
+        case ArpType::Brownian:      return "Brownian Walk";
+        case ArpType::Alberti:       return "Alberti";
+        case ArpType::BrokenThirds:  return "Broken Thirds";
+        case ArpType::Rolling:       return "Rolling";
+        case ArpType::Cascade:       return "Cascade";
+        case ArpType::PlainHunt:     return "Plain Hunt";
+        case ArpType::EuclideanStride: return "Euclid Stride";
+        case ArpType::Golden:        return "Golden Ratio";
+        case ArpType::Fibonacci:     return "Fibonacci";
+        case ArpType::ThueMorse:     return "Thue-Morse";
+        case ArpType::GrayCode:      return "Gray Code";
+        case ArpType::Collatz:       return "Collatz";
+        case ArpType::Logistic:      return "Logistic Chaos";
+        case ArpType::PrimeSkip:     return "Prime Skip";
         case ArpType::NumTypes:      break;
     }
     return "";
@@ -188,9 +208,49 @@ std::vector<int> arpSequence (ArpType t, int m)
         }
         case ArpType::PinkyUp:   for (int i = 0; i < m - 1; ++i) { s.push_back (i); s.push_back (m - 1); } break;
         case ArpType::ThumbUp:   for (int i = 1; i < m; ++i) { s.push_back (0); s.push_back (i); } break;
-        case ArpType::Random:
-        case ArpType::Chord:
-        case ArpType::NumTypes:  break;
+        case ArpType::DownAndUp: down(); up(); break;
+        case ArpType::PinkyUpDown:
+            for (int i = 0; i < m - 1; ++i) { s.push_back (i); s.push_back (m - 1); }
+            for (int i = m - 3; i >= 1; --i) { s.push_back (i); s.push_back (m - 1); }
+            break;
+        case ArpType::ThumbUpDown:
+            for (int i = 1; i < m; ++i) { s.push_back (0); s.push_back (i); }
+            for (int i = m - 2; i >= 2; --i) { s.push_back (0); s.push_back (i); }
+            break;
+        case ArpType::Alberti:      // low, high, middle, high
+            if (m < 3) up(); else { s = { 0, m - 1, m / 2, m - 1 }; }
+            break;
+        case ArpType::BrokenThirds: // 1-3, 2-4, 3-5 ...
+            if (m < 3) up(); else for (int i = 0; i + 2 < m; ++i) { s.push_back (i); s.push_back (i + 2); }
+            break;
+        case ArpType::Rolling:      // 1-2-3, 2-3-4, 3-4-5 ...
+            if (m < 3) up(); else for (int i = 0; i + 2 < m; ++i) { s.push_back (i); s.push_back (i + 1); s.push_back (i + 2); }
+            break;
+        case ArpType::Cascade:      // 1, 1-2, 1-2-3 ...
+            for (int k = 1; k <= m; ++k) for (int i = 0; i < k; ++i) s.push_back (i);
+            break;
+        case ArpType::PlainHunt:    // change ringing: swap pairs, alternating offsets, until back home
+        {
+            std::vector<int> row ((size_t) m);
+            for (int i = 0; i < m; ++i) row[(size_t) i] = i;
+            const int rows = m <= 2 ? 2 : 2 * m;
+            for (int r = 0; r < rows; ++r)
+            {
+                s.insert (s.end(), row.begin(), row.end());
+                for (int i = r % 2; i + 1 < m; i += 2)
+                    std::swap (row[(size_t) i], row[(size_t) i + 1]);
+            }
+            break;
+        }
+        case ArpType::EuclideanStride: // visit every tone with a stride coprime to the count
+        {
+            int k = std::max (1, (int) std::lround (m * 0.618));
+            auto gcd = [] (int a, int b) { while (b) { const int t = a % b; a = b; b = t; } return a; };
+            while (gcd (k, m) != 1) ++k;
+            for (int i = 0; i < m; ++i) s.push_back ((i * k) % m);
+            break;
+        }
+        default: break;
     }
     return s;
 }

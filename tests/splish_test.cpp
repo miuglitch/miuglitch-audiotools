@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <string>
 
 using namespace Splish;
 
@@ -210,6 +211,32 @@ static void testArp()
     for (auto& n : pat.notes) CHECK (n.pitch == 60);
 
     CHECK (arpSequence (ArpType::Converge, 4) == (std::vector<int> { 0, 3, 1, 2 }));
+    CHECK (arpSequence (ArpType::Alberti, 3) == (std::vector<int> { 0, 2, 1, 2 }));
+    CHECK (arpSequence (ArpType::BrokenThirds, 4) == (std::vector<int> { 0, 2, 1, 3 }));
+    CHECK (arpSequence (ArpType::Cascade, 3) == (std::vector<int> { 0, 0, 1, 0, 1, 2 }));
+    CHECK (arpSequence (ArpType::EuclideanStride, 5) == (std::vector<int> { 0, 3, 1, 4, 2 }));
+    CHECK (arpSequence (ArpType::PlainHunt, 3).size() == 18);
+
+    // every type gives valid indices, and random-ish ones are repeatable
+    for (int t = 0; t < (int) ArpType::NumTypes; ++t)
+    {
+        if ((ArpType) t == ArpType::Chord) continue;
+        const auto a = arpIndices ((ArpType) t, 5, 64, 7);
+        CHECK (a.size() == 64);
+        for (int v : a) CHECK (v >= 0 && v < 5);
+        CHECK (a == arpIndices ((ArpType) t, 5, 64, 7));
+        CHECK (std::string (arpTypeName ((ArpType) t)).size() > 0);
+    }
+    // Random Other plays each tone once per cycle
+    {
+        const auto a = arpIndices (ArpType::RandomOther, 4, 8, 3);
+        for (int c = 0; c < 2; ++c)
+        {
+            int seen = 0;
+            for (int i = 0; i < 4; ++i) seen |= 1 << a[(size_t) (c * 4 + i)];
+            CHECK (seen == 15);
+        }
+    }
     CHECK (arpSequence (ArpType::ThumbUp, 3) == (std::vector<int> { 0, 1, 0, 2 }));
 }
 

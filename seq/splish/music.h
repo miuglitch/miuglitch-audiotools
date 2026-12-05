@@ -51,13 +51,18 @@ enum class ArpType
 {
     Up, Down, UpDown, DownUp, UpAndDown, Converge, Diverge, ConAndDiverge,
     PinkyUp, ThumbUp, Random, Chord,
+    // added 2026-12 (appended so saved presets keep their type)
+    DownAndUp, PinkyUpDown, ThumbUpDown, RandomOther, RandomOnce, Brownian,
+    Alberti, BrokenThirds, Rolling, Cascade, PlainHunt, EuclideanStride,
+    Golden, Fibonacci, ThueMorse, GrayCode, Collatz, Logistic, PrimeSkip,
     NumTypes
 };
 
 const char* arpTypeName (ArpType t);
 
-// The cycle of tone indices an arp type walks through, for `numTones` tones.
-// Empty for Random and Chord, which are handled by the generator.
+// The cycle of tone indices a cyclic arp type walks through, for `numTones`
+// tones. Empty for the non-cyclic types (random, chaotic, number sequences)
+// and Chord; use Splish::arpIndices for those.
 std::vector<int> arpSequence (ArpType t, int numTones);
 
 //==============================================================================

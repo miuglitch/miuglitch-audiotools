@@ -20,7 +20,11 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   pitch, scatter and arp all stay in the scale. Moving the root also shifts
   the pitch curve (root − C3 semitones).
 - **Arp**: chord (scale degrees when a scale is on, intervals when not),
-  octave steps, arp type. The Arp Amount curve blends each note from its
+  octave steps, arp type (31 types: Live's set plus Alberti, Broken Thirds,
+  Rolling, Cascade, Brownian Walk, Random Other/Once, and number-sequence
+  walks: Plain Hunt (change ringing), Euclid Stride, Golden Ratio, Fibonacci,
+  Thue-Morse, Gray Code, Collatz, Logistic Chaos, Prime Skip). The orange
+  frame sketches the selected pattern. The Arp Amount curve blends each note from its
   plain pitch (0%) to its full arp offset (100%).
 - **Velocity** (velocity tab): a base velocity scattered like pitch, with
   up / down / bipolar, amount and chance.

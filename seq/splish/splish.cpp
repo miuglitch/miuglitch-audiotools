@@ -166,7 +166,7 @@ namespace
         return (double) (z >> 11) * (1.0 / 9007199254740992.0);
     }
 
-    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue };
+    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue, ArpShuffle };
 
     // Random offset of 1..range in the given direction (never 0).
     int scatterOffset (ScatterDir dir, int range, double r)
@@ -225,6 +225,143 @@ namespace
     }
 }
 
+std::vector<int> arpIndices (ArpType type, int m, int count, std::uint32_t seed)
+{
+    std::vector<int> out;
+    if (m <= 0 || count <= 0 || type == ArpType::Chord)
+        return out;
+    out.reserve ((size_t) count);
+    auto r = [&] (int i, std::uint64_t stream) { return rand01 (seed, (std::uint64_t) i, stream); };
+    auto pick = [&] (double v) { return std::min ((int) (v * m), m - 1); };
+
+    switch (type)
+    {
+        case ArpType::Random:
+            for (int i = 0; i < count; ++i) out.push_back (pick (r (i, ArpRandom)));
+            return out;
+
+        case ArpType::RandomOther:   // a fresh shuffle every cycle: each tone once per cycle
+        case ArpType::RandomOnce:    // one shuffle, repeated
+        {
+            std::vector<int> perm ((size_t) m);
+            for (int i = 0; i < count; ++i)
+            {
+                const int cycle = i / m;
+                if (i % m == 0 && (i == 0 || type == ArpType::RandomOther))
+                {
+                    for (int k = 0; k < m; ++k) perm[(size_t) k] = k;
+                    for (int k = m - 1; k > 0; --k)
+                        std::swap (perm[(size_t) k], perm[(size_t) std::min ((int) (r (cycle * 64 + k, ArpShuffle) * (k + 1)), k)]);
+                }
+                out.push_back (perm[(size_t) (i % m)]);
+            }
+            return out;
+        }
+
+        case ArpType::Brownian:      // ±1 step, reflecting at the ends
+        {
+            int pos = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                out.push_back (pos);
+                if (m > 1)
+                {
+                    pos += r (i, ArpRandom) < 0.5 ? -1 : 1;
+                    if (pos < 0) pos = 1;
+                    if (pos >= m) pos = m - 2;
+                }
+            }
+            return out;
+        }
+
+        case ArpType::Golden:        // frac(i * phi): evenly spread, never repeating
+            for (int i = 0; i < count; ++i)
+            {
+                const double v = i * 0.6180339887498949;
+                out.push_back (pick (v - std::floor (v)));
+            }
+            return out;
+
+        case ArpType::Fibonacci:
+        {
+            int a = 0, b = 1;
+            for (int i = 0; i < count; ++i)
+            {
+                out.push_back (a % m);
+                const int c = (a + b) % (m * 1000);
+                a = b; b = c;
+            }
+            return out;
+        }
+
+        case ArpType::ThueMorse:     // step up, or down when the Thue-Morse bit is set
+        {
+            int pos = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                out.push_back (pos);
+                int bits = 0;
+                for (unsigned v = (unsigned) i; v; v &= v - 1) ++bits;
+                pos = ((pos + ((bits & 1) ? -1 : 1)) % m + m) % m;
+            }
+            return out;
+        }
+
+        case ArpType::GrayCode:
+            for (int i = 0; i < count; ++i)
+                out.push_back ((int) (((unsigned) i ^ ((unsigned) i >> 1)) % (unsigned) m));
+            return out;
+
+        case ArpType::Collatz:       // hailstone numbers from 27, restarting at the next start
+        {
+            std::uint64_t start = 27, x = start;
+            for (int i = 0; i < count; ++i)
+            {
+                out.push_back ((int) (x % (std::uint64_t) m));
+                if (x == 1) x = ++start;
+                else x = (x % 2 == 0) ? x / 2 : 3 * x + 1;
+            }
+            return out;
+        }
+
+        case ArpType::Logistic:      // x <- 3.9 x (1 - x), chaotic but repeatable per seed
+        {
+            double x = 0.1 + 0.8 * r (0, ArpShuffle);
+            for (int i = 0; i < count; ++i)
+            {
+                out.push_back (pick (x));
+                x = 3.9 * x * (1.0 - x);
+            }
+            return out;
+        }
+
+        case ArpType::PrimeSkip:     // jump forward by 2, 3, 5, 7, 11 ... tones
+        {
+            int pos = 0, cand = 2;
+            for (int i = 0; i < count; ++i)
+            {
+                out.push_back (pos);
+                auto isPrime = [] (int v) { for (int d = 2; d * d <= v; ++d) if (v % d == 0) return false; return v >= 2; };
+                while (! isPrime (cand)) ++cand;
+                pos = (pos + cand) % m;
+                ++cand;
+                if (cand > 100000) cand = 2;
+            }
+            return out;
+        }
+
+        default:
+        {
+            const auto seq = arpSequence (type, m);
+            if (seq.empty())
+                return out;
+            for (int i = 0; i < count; ++i)
+                out.push_back (seq[(size_t) i % seq.size()]);
+            return out;
+        }
+    }
+}
+
 Pattern generate (const SplishParams& p, const ClipSpec& clip)
 {
     Pattern out;
@@ -241,7 +378,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
 
     // Arp tones: scale steps when a scale is on, semitones when not.
     std::vector<int> tones;
-    std::vector<int> arpSeq;
+    std::vector<int> arpIdx;
     if (p.arpEnabled)
     {
         const auto& ch = chord (p.chordIndex);
@@ -250,7 +387,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         for (int o = 0; o < octaves; ++o)
             for (int t = 0; t < ch.numTones; ++t)
                 tones.push_back ((useScale ? ch.degrees[(size_t) t] : ch.semis[(size_t) t]) + o * octave);
-        arpSeq = arpSequence (p.arpType, (int) tones.size());
+        arpIdx = arpIndices (p.arpType, (int) tones.size(), n, p.seed);
     }
     auto toneOffset = [&] (int base, int tone)
     {
@@ -311,12 +448,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         }
         if (! tones.empty())
         {
-            int idx;
-            if (p.arpType == ArpType::Random)
-                idx = std::min ((int) (rand01 (p.seed, (std::uint64_t) i, ArpRandom) * (double) tones.size()), (int) tones.size() - 1);
-            else
-                idx = arpSeq[(size_t) i % arpSeq.size()];
-            pitch = blended (tones[(size_t) idx]);
+            pitch = blended (tones[(size_t) arpIdx[(size_t) i]]);
         }
 
         out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (pitch, useScale, root, mask), vel });

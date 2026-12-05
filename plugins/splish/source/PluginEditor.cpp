@@ -160,6 +160,7 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     addAndMakeVisible (chordBox);
     bindCombo (chordBox, SplishID::Chord);
     bindField (octaves, SplishID::Octaves);
+    octaves.setLabel ("Oct");
     octaves.setLinearPixels (120.0);
     addAndMakeVisible (arpTypeBox);
     bindCombo (arpTypeBox, SplishID::ArpType);
@@ -167,6 +168,7 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     // ---- seed
     bindField (seed, SplishID::Seed);
     seed.stepper = [] (double v, int steps) { return v + steps; };
+    addAndMakeVisible (arpPreview);
     addAndMakeVisible (dice);
     dice.onClick = [this] { proc.randomiseSeed(); };
 
@@ -517,6 +519,7 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     noteCount.repaint();
     countOverlay.repaint();
     curveEditor.setPattern (pattern);
+    arpPreview.setPattern (params.arpType, chord (params.chordIndex).numTones * params.octaveSteps, params.arpEnabled);
     updateVisibility();
 }
 
@@ -723,7 +726,7 @@ void SplishAudioProcessorEditor::resized()
         countOverlay.setBounds (countBox.getLocalBounds().reduced (6));
     }
 
-    controlsPanel = bottom.removeFromLeft (juce::jlimit (440, 560, getWidth() / 3));
+    controlsPanel = bottom.removeFromLeft (juce::jlimit (460, 600, (int) (getWidth() * 0.36)));
     bottom.removeFromLeft (8);
     curvePanel = bottom;
 
@@ -760,14 +763,15 @@ void SplishAudioProcessorEditor::resized()
         scaleBox.setBounds (kr);
 
         auto ar = row();
-        arpBtn->setBounds (ar.removeFromLeft (50));
-        ar.removeFromLeft (8);
-        const int w = (ar.getWidth() - 16) / 3;
-        chordBox.setBounds (ar.removeFromLeft (w + 10));
-        ar.removeFromLeft (8);
-        octaves.setBounds (ar.removeFromLeft (w - 20));
-        ar.removeFromLeft (8);
-        arpTypeBox.setBounds (ar);
+        arpBtn->setBounds (ar.removeFromLeft (44));
+        ar.removeFromLeft (6);
+        chordBox.setBounds (ar.removeFromLeft (74));
+        ar.removeFromLeft (6);
+        octaves.setBounds (ar.removeFromLeft (46));
+        ar.removeFromLeft (6);
+        arpTypeBox.setBounds (ar.removeFromLeft (112));
+        ar.removeFromLeft (6);
+        arpPreview.setBounds (ar);
 
         auto mr = row();
         const int bw = (mr.getWidth() - 5 * 4) / 6;
