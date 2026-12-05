@@ -1,0 +1,320 @@
+#include "PianoRoll.h"
+#include "Theme.h"
+
+using namespace SplishTheme;
+
+PianoRoll::PianoRoll (Timeline& t) : timeline (t)
+{
+    timeline.listeners.push_back ([this] { repaint(); });
+}
+
+PianoRoll::~PianoRoll() = default;
+
+juce::Rectangle<int> PianoRoll::noteArea() const
+{
+    return getLocalBounds().withTrimmedLeft (keyboardWidth).withTrimmedTop (rulerHeight);
+}
+
+void PianoRoll::setPattern (std::shared_ptr<const Splish::Pattern> p)
+{
+    pattern = std::move (p);
+    fitPitch();
+    repaint();
+}
+
+void PianoRoll::setScale (int root, std::uint16_t mask)
+{
+    if (root != scaleRoot || mask != scaleMask)
+    {
+        scaleRoot = root;
+        scaleMask = mask;
+        repaint();
+    }
+}
+
+void PianoRoll::setPlayhead (double f)
+{
+    if (std::abs (f - playhead) > 1e-6)
+    {
+        playhead = f;
+        repaint (noteArea().withTrimmedTop (-rulerHeight));
+    }
+}
+
+void PianoRoll::fitPitch()
+{
+    int lo = 127, hi = 0;
+    if (pattern != nullptr)
+        for (const auto& n : pattern->notes)
+        {
+            lo = juce::jmin (lo, (int) n.pitch);
+            hi = juce::jmax (hi, (int) n.pitch);
+        }
+    if (lo > hi) { lo = 60; hi = 60; }
+    lo -= 2; hi += 2;
+    while (hi - lo < 12) { --lo; ++hi; }
+    lowPitch = juce::jlimit (0, 127, lo);
+    highPitch = juce::jlimit (0, 127, hi);
+}
+
+float PianoRoll::pitchToY (double pitch, juce::Rectangle<int> a) const
+{
+    const double rows = highPitch - lowPitch + 1;
+    return (float) (a.getY() + (highPitch - pitch) / rows * a.getHeight());
+}
+
+static bool isBlack (int p)
+{
+    const int pc = p % 12;
+    return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
+}
+
+void PianoRoll::paint (juce::Graphics& g)
+{
+    g.fillAll (bg);
+    const auto area = noteArea();
+    const float w = (float) area.getWidth();
+    const float rowH = (float) area.getHeight() / (float) (highPitch - lowPitch + 1);
+
+    // rows
+    for (int p = lowPitch; p <= highPitch; ++p)
+    {
+        const auto row = juce::Rectangle<float> ((float) area.getX(), pitchToY (p + 1, area), w, rowH);
+        juce::Colour c = isBlack (p) ? juce::Colour (0xff1a1b1e) : juce::Colour (0xff222428);
+        if (scaleMask != 0 && Splish::inScale (p, scaleRoot, scaleMask))
+            c = c.interpolatedWith (orange, 0.06f);
+        g.setColour (c);
+        g.fillRect (row);
+        if (p % 12 == 0)
+        {
+            g.setColour (gridMinor);
+            g.drawHorizontalLine ((int) row.getBottom(), (float) area.getX(), (float) area.getRight());
+        }
+
+        // keyboard
+        auto key = juce::Rectangle<float> (0.0f, row.getY(), (float) keyboardWidth, rowH);
+        g.setColour (isBlack (p) ? juce::Colour (0xff111214) : juce::Colour (0xffc9cacd));
+        g.fillRect (key.reduced (0.0f, rowH > 6 ? 0.5f : 0.0f));
+        if (scaleMask != 0 && Splish::inScale (p, scaleRoot, scaleMask))
+        {
+            g.setColour (orange);
+            g.fillRect (key.withWidth (3.0f));
+        }
+        if ((p % 12 == 0 && rowH >= 7.0f) || rowH >= 13.0f)
+        {
+            g.setColour (isBlack (p) ? textDim : black);
+            g.setFont (font (juce::jmin (11.0f, rowH * 0.9f)));
+            g.drawText (Splish::noteName (p), key.reduced (4.0f, 0.0f), juce::Justification::centredRight);
+        }
+    }
+
+    // area outside the generated span (dotted counts don't fill the clip)
+    if (pattern != nullptr && pattern->clip.span < pattern->clip.length)
+    {
+        const float x0 = area.getX() + (float) timeline.toX (pattern->clip.span, w);
+        g.setColour (black.withAlpha (0.35f));
+        g.fillRect (juce::Rectangle<float> (juce::jmax ((float) area.getX(), x0), (float) area.getY(),
+                                            juce::jmax (0.0f, area.getRight() - x0), (float) area.getHeight()));
+    }
+
+    // grid
+    const auto grid = timeline.grid (w);
+    auto drawGrid = [&] (double step, juce::Colour c)
+    {
+        g.setColour (c);
+        const double first = std::ceil (timeline.viewStart / step - 1e-9) * step;
+        for (double u = first; u <= timeline.viewEnd + 1e-9; u += step)
+            g.drawVerticalLine (area.getX() + (int) std::round (timeline.toX (u, w)), (float) area.getY(), (float) area.getBottom());
+    };
+    drawGrid (grid.minor, gridMinor);
+    drawGrid (grid.major, gridMajor);
+
+    g.saveState();
+    g.reduceClipRegion (area);
+    drawNotes (g, area);
+    g.restoreState();
+
+    // ruler
+    auto ruler = getLocalBounds().removeFromTop (rulerHeight);
+    g.setColour (panel);
+    g.fillRect (ruler);
+    g.setColour (line);
+    g.drawHorizontalLine (ruler.getBottom() - 1, 0.0f, (float) getWidth());
+    g.setFont (font (11.0f));
+    {
+        const double step = grid.major;
+        const double first = std::ceil (timeline.viewStart / step - 1e-9) * step;
+        for (double u = first; u <= timeline.viewEnd + 1e-9; u += step)
+        {
+            const int x = area.getX() + (int) std::round (timeline.toX (u, w));
+            g.setColour (gridMajor);
+            g.drawVerticalLine (x, (float) ruler.getBottom() - 7.0f, (float) ruler.getBottom());
+            g.setColour (textDim);
+            g.drawText (timeline.label (u), x + 3, ruler.getY(), 70, ruler.getHeight() - 4, juce::Justification::bottomLeft);
+        }
+    }
+    g.setColour (panel);
+    g.fillRect (0, 0, keyboardWidth, rulerHeight);
+    if (pattern != nullptr)
+    {
+        g.setColour (textDim);
+        g.setFont (font (10.0f, true));
+        g.drawFittedText (juce::String ((int) pattern->notes.size()) + " notes", 4, 0, keyboardWidth - 6, rulerHeight,
+                          juce::Justification::centredLeft, 1);
+    }
+
+    // playhead
+    if (playhead >= 0.0 && pattern != nullptr)
+    {
+        const float x = area.getX() + (float) timeline.toX (playhead * pattern->clip.length, w);
+        if (x >= area.getX() && x <= area.getRight())
+        {
+            g.setColour (white.withAlpha (0.8f));
+            g.drawLine (x, 0.0f, x, (float) getHeight(), 1.0f);
+        }
+    }
+
+    g.setColour (line);
+    g.drawRect (getLocalBounds());
+}
+
+void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    if (pattern == nullptr || pattern->notes.empty())
+        return;
+    const auto& notes = pattern->notes;
+    const float w = (float) area.getWidth();
+    const float rowH = (float) area.getHeight() / (float) (highPitch - lowPitch + 1);
+
+    auto first = std::lower_bound (notes.begin(), notes.end(), timeline.viewStart - timeline.length,
+                                   [] (const Splish::NoteEvent& e, double v) { return e.start < v; });
+    auto last = std::lower_bound (notes.begin(), notes.end(), timeline.viewEnd,
+                                  [] (const Splish::NoteEvent& e, double v) { return e.start < v; });
+    const auto visible = std::distance (first, last);
+
+    if (visible > 3000)
+    {
+        // Dense: rasterise into one cell per (pixel column, pitch row), then
+        // draw horizontal runs. Cost depends on pixels, not on note count.
+        const int cols = area.getWidth();
+        const int rows = highPitch - lowPitch + 1;
+        std::vector<std::uint8_t> cells ((size_t) cols * (size_t) rows, 0);
+        for (auto it = first; it != last; ++it)
+        {
+            if (it->pitch < lowPitch || it->pitch > highPitch) continue;
+            const double e = it->start + it->length;
+            if (e < timeline.viewStart) continue;
+            const int x0 = juce::jlimit (0, cols - 1, (int) timeline.toX (it->start, w));
+            const int x1 = juce::jlimit (0, cols - 1, (int) timeline.toX (e, w));
+            auto* row = cells.data() + (size_t) (highPitch - it->pitch) * (size_t) cols;
+            for (int x = x0; x <= x1; ++x) row[x] = 1;
+        }
+        g.setColour (orange);
+        for (int r = 0; r < rows; ++r)
+        {
+            const auto* row = cells.data() + (size_t) r * (size_t) cols;
+            const float y = area.getY() + r * rowH;
+            for (int x = 0; x < cols;)
+            {
+                if (! row[x]) { ++x; continue; }
+                int x1 = x;
+                while (x1 < cols && row[x1]) ++x1;
+                g.fillRect (juce::Rectangle<float> ((float) (area.getX() + x), y + 0.5f, (float) (x1 - x), juce::jmax (1.0f, rowH - 1.0f)));
+                x = x1;
+            }
+        }
+        return;
+    }
+
+    for (auto it = first; it != last; ++it)
+    {
+        if (it->pitch < lowPitch || it->pitch > highPitch) continue;
+        const double e = it->start + it->length;
+        if (e < timeline.viewStart) continue;
+        const float x0 = area.getX() + (float) timeline.toX (it->start, w);
+        const float x1 = area.getX() + (float) timeline.toX (e, w);
+        auto r = juce::Rectangle<float> (x0, pitchToY (it->pitch + 1, area), juce::jmax (1.5f, x1 - x0), rowH).reduced (0.0f, rowH > 5 ? 0.5f : 0.0f);
+        const float vel = it->velocity / 127.0f;
+        g.setColour (orange.withMultipliedBrightness (0.45f + 0.55f * vel));
+        g.fillRoundedRectangle (r, juce::jmin (2.0f, rowH * 0.25f));
+        if (r.getWidth() > 4 && rowH > 5)
+        {
+            g.setColour (black.withAlpha (0.5f));
+            g.drawRoundedRectangle (r, juce::jmin (2.0f, rowH * 0.25f), 1.0f);
+        }
+    }
+}
+
+//==============================================================================
+void PianoRoll::mouseMove (const juce::MouseEvent& e)
+{
+    if (e.y < rulerHeight && e.x >= keyboardWidth)
+        setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);
+    else if (noteArea().contains (e.getPosition()))
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    else
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+void PianoRoll::mouseDown (const juce::MouseEvent& e)
+{
+    lastDrag = e.position;
+    if (e.y < rulerHeight && e.x >= keyboardWidth)
+    {
+        drag = Drag::Ruler;
+        dragAnchor = timeline.toU (e.position.x - keyboardWidth, (float) noteArea().getWidth());
+    }
+    else if (noteArea().contains (e.getPosition()))
+        drag = Drag::Out;
+    else
+        drag = Drag::None;
+}
+
+void PianoRoll::mouseDrag (const juce::MouseEvent& e)
+{
+    if (drag == Drag::Ruler)
+    {
+        const auto d = e.position - lastDrag;
+        lastDrag = e.position;
+        const float w = (float) noteArea().getWidth();
+        // dragging down zooms in, like Live
+        if (std::abs (d.y) > 0.0f)
+            timeline.zoomAround (dragAnchor, std::exp (-d.y * 0.012));
+        if (std::abs (d.x) > 0.0f)
+        {
+            const double unitsPerPx = (timeline.viewEnd - timeline.viewStart) / w;
+            timeline.scrollBy (-d.x * unitsPerPx);
+            dragAnchor = timeline.toU (e.position.x - keyboardWidth, w);
+        }
+    }
+    else if (drag == Drag::Out && e.getDistanceFromDragStart() > 6)
+    {
+        drag = Drag::None;
+        if (onDragOut)
+            onDragOut();
+    }
+}
+
+void PianoRoll::mouseUp (const juce::MouseEvent&)
+{
+    drag = Drag::None;
+}
+
+void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.y < rulerHeight)
+        timeline.fit();
+}
+
+void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wh)
+{
+    const float w = (float) noteArea().getWidth();
+    const float dy = wh.isReversed ? -wh.deltaY : wh.deltaY;
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+        timeline.zoomAround (timeline.toU (e.position.x - keyboardWidth, w), std::exp (-dy * 1.5));
+    else
+    {
+        const float d = std::abs (wh.deltaX) > std::abs (dy) ? (wh.isReversed ? -wh.deltaX : wh.deltaX) : dy;
+        timeline.scrollBy (-d * (timeline.viewEnd - timeline.viewStart) * 0.5);
+    }
+}

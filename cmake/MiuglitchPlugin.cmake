@@ -3,6 +3,8 @@
 #     CODE    Abcd                 # 4-char plugin code; never change after release
 #     FORMATS VST3 [Standalone]    # default: VST3
 #     [MIDI_INPUT]                 # plugin receives MIDI
+#     [MIDI_OUTPUT]                # plugin sends MIDI
+#     [SYNTH]                      # registers as an instrument
 #     [CATEGORIES "Fx" ...]        # VST3 categories, default "Fx"
 #     SOURCES source/....cpp ...)
 #
@@ -10,7 +12,7 @@
 # code, warning flags, GlitchCore linkage and copy-after-build.
 
 function(miuglitch_add_plugin target)
-    cmake_parse_arguments(P "MIDI_INPUT" "NAME;CODE" "FORMATS;CATEGORIES;SOURCES" ${ARGN})
+    cmake_parse_arguments(P "MIDI_INPUT;MIDI_OUTPUT;SYNTH" "NAME;CODE" "FORMATS;CATEGORIES;SOURCES" ${ARGN})
 
     if (NOT P_FORMATS)
         set(P_FORMATS VST3)
@@ -23,6 +25,16 @@ function(miuglitch_add_plugin target)
     else()
         set(needs_midi FALSE)
     endif()
+    if (P_MIDI_OUTPUT)
+        set(needs_midi_out TRUE)
+    else()
+        set(needs_midi_out FALSE)
+    endif()
+    if (P_SYNTH)
+        set(is_synth TRUE)
+    else()
+        set(is_synth FALSE)
+    endif()
 
     juce_add_plugin(${target}
         COMPANY_NAME                "MIUGLITCH"
@@ -30,9 +42,9 @@ function(miuglitch_add_plugin target)
         PLUGIN_CODE                 ${P_CODE}
         PRODUCT_NAME                "${P_NAME}"
         FORMATS                     ${P_FORMATS}
-        IS_SYNTH                    FALSE
+        IS_SYNTH                    ${is_synth}
         NEEDS_MIDI_INPUT            ${needs_midi}
-        NEEDS_MIDI_OUTPUT           FALSE
+        NEEDS_MIDI_OUTPUT           ${needs_midi_out}
         IS_MIDI_EFFECT              FALSE
         EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         VST3_CATEGORIES             ${P_CATEGORIES}

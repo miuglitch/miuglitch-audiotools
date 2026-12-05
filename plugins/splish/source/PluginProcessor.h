@@ -1,0 +1,136 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include <atomic>
+#include <memory>
+
+#include "seq/splish/splish.h"
+
+//==============================================================================
+// Splish plugin: maps host parameters onto Splish::SplishParams, regenerates
+// the clip on a background thread when anything changes, and plays the clip
+// as MIDI out while the host is playing (looping over the clip length).
+//==============================================================================
+
+namespace SplishID
+{
+    inline const juce::String LengthMode    = "length_mode";
+    inline const juce::String SyncLength    = "sync_length";
+    inline const juce::String TimeLength    = "time_length_ms";
+    inline const juce::String NoteCount     = "note_count";
+    inline const juce::String Triplets      = "triplets";
+    inline const juce::String Dotted        = "dotted";
+    inline const juce::String MaxNotes      = "max_notes";
+    inline const juce::String Root          = "root";
+    inline const juce::String ScaleOn       = "scale_on";
+    inline const juce::String Scale         = "scale";
+    inline const juce::String ScatterDir    = "scatter_dir";
+    inline const juce::String ScatterAmount = "scatter_amount";
+    inline const juce::String ScatterChance = "scatter_chance";
+    inline const juce::String ArpOn         = "arp_on";
+    inline const juce::String Chord         = "chord";
+    inline const juce::String Octaves       = "octaves";
+    inline const juce::String ArpType       = "arp_type";
+    inline const juce::String Seed          = "seed";
+}
+
+class SplishAudioProcessor : public juce::AudioProcessor,
+                             private juce::AudioProcessorValueTreeState::Listener,
+                             private juce::Thread
+{
+public:
+    SplishAudioProcessor();
+    ~SplishAudioProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    const juce::String getName() const override { return "Splish"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return "Default"; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    juce::AudioProcessorValueTreeState apvts;
+
+    //==========================================================================
+    // Message thread API for the editor
+    Splish::Curve getCurve (Splish::CurveId) const;
+    void setCurve (Splish::CurveId, const Splish::Curve&);
+
+    Splish::SplishParams snapshotParams() const;
+    Splish::HostInfo getHostInfo() const;
+    std::shared_ptr<const Splish::Pattern> getLatestPattern() const;
+    int getPatternVersion() const { return patternVersion.load(); }
+
+    // Clip playhead (0..1 of the clip) or -1 when stopped.
+    double getPlayheadFraction() const { return playhead.load(); }
+
+    void randomiseSeed();
+
+    float getOverlayOpacity() const;
+    void setOverlayOpacity (float);
+
+private:
+    void parameterChanged (const juce::String&, float) override { markDirty(); }
+    void markDirty() { ++paramsVersion; notify(); }
+    void run() override;
+
+    void stopAllNotes (juce::MidiBuffer&, int sampleOffset);
+
+    // parameters
+    struct Raw
+    {
+        std::atomic<float>* lengthMode; std::atomic<float>* syncLength; std::atomic<float>* timeLength;
+        std::atomic<float>* noteCount; std::atomic<float>* triplets; std::atomic<float>* dotted;
+        std::atomic<float>* maxNotes; std::atomic<float>* root; std::atomic<float>* scaleOn;
+        std::atomic<float>* scale; std::atomic<float>* scatterDir; std::atomic<float>* scatterAmount;
+        std::atomic<float>* scatterChance; std::atomic<float>* arpOn; std::atomic<float>* chord;
+        std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
+    } raw {};
+
+    mutable juce::CriticalSection curveLock;
+    std::array<Splish::Curve, Splish::NumCurves> curves = Splish::SplishParams::defaultCurves();
+
+    std::atomic<int> paramsVersion { 1 };
+    std::atomic<int> patternVersion { 0 };
+
+    // host info written by the audio thread
+    std::atomic<double> hostBpm { 120.0 };
+    std::atomic<double> hostBeatsPerBar { 4.0 };
+
+    // pattern hand-over: generator -> audio thread (try-lock, never blocks audio)
+    juce::SpinLock handoverLock;
+    std::shared_ptr<const Splish::Pattern> fresh;
+    bool freshIsNew = false;
+    std::shared_ptr<const Splish::Pattern> playing;   // audio thread only
+
+    mutable juce::CriticalSection latestLock;
+    std::shared_ptr<const Splish::Pattern> latest;     // for the editor
+
+    // playback state (audio thread)
+    double sampleRate = 44100.0;
+    bool wasPlaying = false;
+    std::int64_t sampleClock = 0;           // samples since prepareToPlay
+    std::int64_t timeModeStart = 0;         // sampleClock when play was pressed
+    std::array<std::int64_t, 128> noteEnd {};   // sampleClock of pending note-off, -1 = idle
+    std::atomic<double> playhead { -1.0 };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplishAudioProcessor)
+};

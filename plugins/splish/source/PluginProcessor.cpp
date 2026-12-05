@@ -1,0 +1,419 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using namespace Splish;
+
+namespace
+{
+    const juce::Identifier kCurvesTag ("Curves");
+    const juce::Identifier kCurveTag ("Curve");
+    const juce::Identifier kIdAttr ("id");
+    const juce::Identifier kNodesAttr ("nodes");
+    const juce::Identifier kOverlayProp ("overlayOpacity");
+
+    juce::String curveToString (const Curve& c)
+    {
+        juce::StringArray parts;
+        for (const auto& n : c.nodes)
+            parts.add (juce::String (n.x, 9) + "," + juce::String (n.y, 9) + "," + juce::String (n.bend, 6));
+        return parts.joinIntoString (";");
+    }
+
+    Curve curveFromString (const juce::String& s, const Curve& fallback)
+    {
+        Curve c;
+        for (const auto& part : juce::StringArray::fromTokens (s, ";", ""))
+        {
+            auto v = juce::StringArray::fromTokens (part, ",", "");
+            if (v.size() >= 2)
+                c.nodes.push_back ({ v[0].getDoubleValue(), v[1].getDoubleValue(), v.size() > 2 ? v[2].getDoubleValue() : 0.0 });
+        }
+        if (c.nodes.size() < 2)
+            return fallback;
+        c.sanitise();
+        return c;
+    }
+}
+
+//==============================================================================
+juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::createParameterLayout()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
+
+    auto choice = [&] (const juce::String& id, const juce::String& name, const juce::StringArray& items, int def)
+    {
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, 1 }, name, items, def));
+    };
+    auto integer = [&] (const juce::String& id, const juce::String& name, int lo, int hi, int def)
+    {
+        p.push_back (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { id, 1 }, name, lo, hi, def));
+    };
+    auto toggle = [&] (const juce::String& id, const juce::String& name, bool def)
+    {
+        p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, name, def));
+    };
+
+    const SplishParams d;
+
+    juce::StringArray lengths;
+    for (const auto& l : syncLengths()) lengths.add (l.name);
+    juce::StringArray scales;
+    for (int i = 0; i < numScales(); ++i) scales.add (scaleName (i));
+    juce::StringArray chords;
+    for (int i = 0; i < numChords(); ++i) chords.add (chord (i).name);
+    juce::StringArray arps;
+    for (int i = 0; i < (int) ArpType::NumTypes; ++i) arps.add (arpTypeName ((ArpType) i));
+
+    choice (SplishID::LengthMode, "Length Mode", { "Sync", "Time" }, 0);
+    choice (SplishID::SyncLength, "Length", lengths, d.syncLengthIndex);
+
+    juce::NormalisableRange<float> msRange (1.0f, 600000.0f);
+    msRange.setSkewForCentre (2000.0f);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::TimeLength, 1 }, "Length (ms)",
+                                                              msRange, (float) d.timeLengthMs,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("ms")));
+
+    integer (SplishID::NoteCount, "Notes", 1, kMaxNotes, d.noteCount);
+    toggle (SplishID::Triplets, "Triplets", d.triplets);
+    toggle (SplishID::Dotted, "Dotted", d.dotted);
+    integer (SplishID::MaxNotes, "Max Notes", 1, kMaxNotes, d.maxNotes);
+
+    integer (SplishID::Root, "Root", 0, 127, d.rootNote);
+    toggle (SplishID::ScaleOn, "Scale On", d.scaleEnabled);
+    choice (SplishID::Scale, "Scale", scales, d.scaleIndex);
+
+    choice (SplishID::ScatterDir, "Scatter Direction", { "Up", "Down", "Bipolar" }, (int) d.scatterDir);
+    integer (SplishID::ScatterAmount, "Scatter Amount", 0, 48, d.scatterAmount);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::ScatterChance, 1 }, "Scatter Chance",
+                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+                                                              (float) d.scatterChance * 100.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("%")));
+
+    toggle (SplishID::ArpOn, "Arp On", d.arpEnabled);
+    choice (SplishID::Chord, "Chord", chords, d.chordIndex);
+    integer (SplishID::Octaves, "Octave Steps", 1, 4, d.octaveSteps);
+    choice (SplishID::ArpType, "Arp Type", arps, (int) d.arpType);
+
+    integer (SplishID::Seed, "Seed", 1, 999999, (int) d.seed);
+
+    return { p.begin(), p.end() };
+}
+
+SplishAudioProcessor::SplishAudioProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      juce::Thread ("Splish generator"),
+      apvts (*this, nullptr, "SplishState", createParameterLayout())
+{
+    auto get = [this] (const juce::String& id)
+    {
+        apvts.addParameterListener (id, this);
+        return apvts.getRawParameterValue (id);
+    };
+    raw = { get (SplishID::LengthMode), get (SplishID::SyncLength), get (SplishID::TimeLength),
+            get (SplishID::NoteCount), get (SplishID::Triplets), get (SplishID::Dotted),
+            get (SplishID::MaxNotes), get (SplishID::Root), get (SplishID::ScaleOn),
+            get (SplishID::Scale), get (SplishID::ScatterDir), get (SplishID::ScatterAmount),
+            get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
+            get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed) };
+
+    noteEnd.fill (-1);
+    startThread (juce::Thread::Priority::low);
+}
+
+SplishAudioProcessor::~SplishAudioProcessor()
+{
+    stopThread (2000);
+}
+
+bool SplishAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+}
+
+//==============================================================================
+SplishParams SplishAudioProcessor::snapshotParams() const
+{
+    SplishParams p;
+    p.lengthMode      = raw.lengthMode->load() > 0.5f ? LengthMode::Time : LengthMode::Sync;
+    p.syncLengthIndex = (int) raw.syncLength->load();
+    p.timeLengthMs    = raw.timeLength->load();
+    p.noteCount       = (int) raw.noteCount->load();
+    p.triplets        = raw.triplets->load() > 0.5f;
+    p.dotted          = raw.dotted->load() > 0.5f;
+    p.maxNotes        = (int) raw.maxNotes->load();
+    p.rootNote        = (int) raw.root->load();
+    p.scaleEnabled    = raw.scaleOn->load() > 0.5f;
+    p.scaleIndex      = (int) raw.scale->load();
+    p.scatterDir      = (ScatterDir) (int) raw.scatterDir->load();
+    p.scatterAmount   = (int) raw.scatterAmount->load();
+    p.scatterChance   = raw.scatterChance->load() / 100.0;
+    p.arpEnabled      = raw.arpOn->load() > 0.5f;
+    p.chordIndex      = (int) raw.chord->load();
+    p.octaveSteps     = (int) raw.octaves->load();
+    p.arpType         = (ArpType) (int) raw.arpType->load();
+    p.seed            = (std::uint32_t) raw.seed->load();
+    {
+        const juce::ScopedLock sl (curveLock);
+        p.curves = curves;
+    }
+    return p;
+}
+
+HostInfo SplishAudioProcessor::getHostInfo() const
+{
+    return { hostBpm.load(), hostBeatsPerBar.load() };
+}
+
+Curve SplishAudioProcessor::getCurve (CurveId id) const
+{
+    const juce::ScopedLock sl (curveLock);
+    return curves[(size_t) id];
+}
+
+void SplishAudioProcessor::setCurve (CurveId id, const Curve& c)
+{
+    {
+        const juce::ScopedLock sl (curveLock);
+        if (curves[(size_t) id] == c)
+            return;
+        curves[(size_t) id] = c;
+    }
+    markDirty();
+}
+
+std::shared_ptr<const Pattern> SplishAudioProcessor::getLatestPattern() const
+{
+    const juce::ScopedLock sl (latestLock);
+    return latest;
+}
+
+void SplishAudioProcessor::randomiseSeed()
+{
+    if (auto* p = apvts.getParameter (SplishID::Seed))
+    {
+        const int seed = juce::Random::getSystemRandom().nextInt ({ 1, 1000000 });
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) seed));
+    }
+}
+
+float SplishAudioProcessor::getOverlayOpacity() const
+{
+    return (float) apvts.state.getProperty (kOverlayProp, 0.35f);
+}
+
+void SplishAudioProcessor::setOverlayOpacity (float v)
+{
+    apvts.state.setProperty (kOverlayProp, juce::jlimit (0.0f, 1.0f, v), nullptr);
+}
+
+//==============================================================================
+// Generator thread: rebuilds the pattern whenever parameters, curves or the
+// host tempo / time signature change.
+void SplishAudioProcessor::run()
+{
+    int built = 0;
+    while (! threadShouldExit())
+    {
+        const int want = paramsVersion.load();
+        if (want != built)
+        {
+            const auto params = snapshotParams();
+            const auto host = getHostInfo();
+            auto pattern = std::make_shared<const Pattern> (generate (params, resolveClip (params, host)));
+            built = want;
+
+            {
+                const juce::ScopedLock sl (latestLock);
+                latest = pattern;
+            }
+            {
+                const juce::SpinLock::ScopedLockType sl (handoverLock);
+                fresh = std::move (pattern);   // may release the previously playing pattern, here and not on the audio thread
+                freshIsNew = true;
+            }
+            ++patternVersion;
+            continue;
+        }
+        wait (200);
+    }
+}
+
+//==============================================================================
+void SplishAudioProcessor::prepareToPlay (double sr, int)
+{
+    sampleRate = sr;
+    sampleClock = 0;
+    noteEnd.fill (-1);
+    wasPlaying = false;
+}
+
+void SplishAudioProcessor::stopAllNotes (juce::MidiBuffer& midi, int offset)
+{
+    for (int p = 0; p < 128; ++p)
+        if (noteEnd[(size_t) p] >= 0)
+        {
+            midi.addEvent (juce::MidiMessage::noteOff (1, p), offset);
+            noteEnd[(size_t) p] = -1;
+        }
+}
+
+void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    buffer.clear();
+    midi.clear();
+
+    // pick up a new pattern without ever blocking
+    {
+        const juce::SpinLock::ScopedTryLockType tl (handoverLock);
+        if (tl.isLocked() && freshIsNew)
+        {
+            std::swap (playing, fresh);
+            freshIsNew = false;
+        }
+    }
+
+    juce::Optional<juce::AudioPlayHead::PositionInfo> pos;
+    if (auto* ph = getPlayHead())
+        pos = ph->getPosition();
+
+    double bpm = 120.0;
+    if (pos)
+    {
+        if (auto b = pos->getBpm()) bpm = juce::jmax (1.0, *b);
+        double bpb = 4.0;
+        if (auto ts = pos->getTimeSignature()) bpb = ts->numerator * 4.0 / juce::jmax (1, ts->denominator);
+        if (bpm != hostBpm.load() || bpb != hostBeatsPerBar.load())
+        {
+            hostBpm = bpm;
+            hostBeatsPerBar = bpb;
+            markDirty();
+        }
+    }
+
+    const bool isPlaying = pos && pos->getIsPlaying();
+    if (! isPlaying)
+    {
+        if (wasPlaying)
+            stopAllNotes (midi, 0);
+        wasPlaying = false;
+        playhead = -1.0;
+        sampleClock += numSamples;
+        return;
+    }
+    if (! wasPlaying)
+        timeModeStart = sampleClock;
+    wasPlaying = true;
+
+    if (playing != nullptr && ! playing->notes.empty())
+    {
+        const auto& clip = playing->clip;
+        const auto& notes = playing->notes;
+        const double L = juce::jmax (clip.length, 1e-9);
+        const double samplesPerUnit = clip.beats ? 60.0 / bpm * sampleRate : sampleRate;
+
+        double startU;
+        if (clip.beats)
+            startU = pos->getPpqPosition().orFallback ((double) (sampleClock - timeModeStart) / samplesPerUnit);
+        else
+            startU = (double) (sampleClock - timeModeStart) / sampleRate;
+
+        double a = std::fmod (startU, L);
+        if (a < 0.0) a += L;
+        double remaining = numSamples / samplesPerUnit;
+        double offsetU = 0.0;
+        int emitted = 0;
+        constexpr int kMaxEventsPerBlock = 4096;
+
+        for (int wraps = 0; remaining > 1e-12 && wraps < 64; ++wraps)
+        {
+            const double segEnd = juce::jmin (a + remaining, L);
+            auto it = std::lower_bound (notes.begin(), notes.end(), a,
+                                        [] (const NoteEvent& e, double v) { return e.start < v; });
+            for (; it != notes.end() && it->start < segEnd && emitted < kMaxEventsPerBlock; ++it, ++emitted)
+            {
+                const int off = juce::jlimit (0, numSamples - 1, (int) ((offsetU + it->start - a) * samplesPerUnit));
+                auto& end = noteEnd[it->pitch];
+                if (end >= 0)
+                    midi.addEvent (juce::MidiMessage::noteOff (1, it->pitch),
+                                   juce::jlimit (0, off, (int) (end - sampleClock)));
+                midi.addEvent (juce::MidiMessage::noteOn (1, it->pitch, (juce::uint8) it->velocity), off);
+                end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (it->length * samplesPerUnit));
+            }
+            const double used = segEnd - a;
+            offsetU += used;
+            remaining -= used;
+            a = segEnd >= L ? 0.0 : segEnd;
+        }
+        playhead = a / L;
+    }
+
+    // note-offs due in this block
+    for (int p = 0; p < 128; ++p)
+    {
+        auto& end = noteEnd[(size_t) p];
+        if (end >= 0 && end < sampleClock + numSamples)
+        {
+            midi.addEvent (juce::MidiMessage::noteOff (1, p), (int) juce::jmax ((std::int64_t) 0, end - sampleClock));
+            end = -1;
+        }
+    }
+
+    sampleClock += numSamples;
+}
+
+//==============================================================================
+juce::AudioProcessorEditor* SplishAudioProcessor::createEditor()
+{
+    return new SplishAudioProcessorEditor (*this);
+}
+
+void SplishAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    auto state = apvts.copyState();
+    state.removeChild (state.getChildWithName (kCurvesTag), nullptr);
+    juce::ValueTree cs (kCurvesTag);
+    {
+        const juce::ScopedLock sl (curveLock);
+        for (int i = 0; i < NumCurves; ++i)
+        {
+            juce::ValueTree c (kCurveTag);
+            c.setProperty (kIdAttr, i, nullptr);
+            c.setProperty (kNodesAttr, curveToString (curves[(size_t) i]), nullptr);
+            cs.appendChild (c, nullptr);
+        }
+    }
+    state.appendChild (cs, nullptr);
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void SplishAudioProcessor::setStateInformation (const void* data, int size)
+{
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
+
+    auto state = juce::ValueTree::fromXml (*xml);
+    auto cs = state.getChildWithName (kCurvesTag);
+    {
+        const juce::ScopedLock sl (curveLock);
+        curves = SplishParams::defaultCurves();
+        for (const auto& c : cs)
+        {
+            const int id = c.getProperty (kIdAttr, -1);
+            if (id >= 0 && id < NumCurves)
+                curves[(size_t) id] = curveFromString (c.getProperty (kNodesAttr).toString(), curves[(size_t) id]);
+        }
+    }
+    state.removeChild (cs, nullptr);
+    apvts.replaceState (state);
+    markDirty();
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new SplishAudioProcessor();
+}

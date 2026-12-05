@@ -1,0 +1,539 @@
+#include "PluginEditor.h"
+#include "MidiExport.h"
+
+using namespace SplishTheme;
+using namespace Splish;
+
+namespace
+{
+    std::optional<double> parseNote (juce::String t)
+    {
+        t = t.trim().toUpperCase();
+        if (t.isEmpty())
+            return std::nullopt;
+        if (t.containsOnly ("0123456789"))
+            return t.getDoubleValue();
+        static const int pcs[] = { 9, 11, 0, 2, 4, 5, 7 };   // A..G
+        const juce::juce_wchar c = t[0];
+        if (c < 'A' || c > 'G')
+            return std::nullopt;
+        int pc = pcs[c - 'A'];
+        int i = 1;
+        if (t[i] == '#') { ++pc; ++i; }
+        else if (t[i] == 'B' && t.length() > 2) { --pc; ++i; }
+        const auto octText = t.substring (i);
+        if (! octText.containsAnyOf ("0123456789"))
+            return std::nullopt;
+        return (octText.getIntValue() + 2) * 12 + pc;
+    }
+
+    juce::String formatMs (double ms)
+    {
+        if (ms >= 1000.0)
+            return juce::String (ms / 1000.0, ms >= 10000.0 ? 2 : 3) + " s";
+        return juce::String (ms, ms < 10.0 ? 2 : 1) + " ms";
+    }
+
+    std::optional<double> parseMs (juce::String t)
+    {
+        t = t.trim().toLowerCase();
+        if (! t.containsAnyOf ("0123456789"))
+            return std::nullopt;
+        const double v = t.getDoubleValue();
+        if (t.endsWith ("ms")) return v;
+        if (t.endsWith ("s"))  return v * 1000.0;
+        return v;
+    }
+
+    juce::String withThousands (int n)
+    {
+        auto s = juce::String (n);
+        for (int i = s.length() - 3; i > 0; i -= 3)
+            s = s.substring (0, i) + " " + s.substring (i);
+        return s;
+    }
+}
+
+//==============================================================================
+SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
+    : AudioProcessorEditor (p), proc (p)
+{
+    setLookAndFeel (&lnf);
+
+    addAndMakeVisible (pianoRoll);
+    addAndMakeVisible (curveEditor);
+    pianoRoll.onDragOut = [this] { dragClipOut(); };
+    pianoRoll.setTooltip ("Drag onto a MIDI track to make a clip. Ruler: drag to zoom and scroll, double-click to fit.");
+
+    // ---- length
+    syncBtn = &makeToggle ("SYNC", orange);
+    timeBtn = &makeToggle ("TIME", orange);
+    bindChoiceButtons ({ syncBtn, timeBtn }, SplishID::LengthMode);
+
+    for (auto* f : { &syncLength, &timeLength, &noteCount, &maxNotes, &root, &octaves, &seed,
+                     &scatterAmount, &scatterChance, &overlay, &nodePos, &nodeValue })
+        addAndMakeVisible (*f);
+
+    bindField (syncLength, SplishID::SyncLength);
+    syncLength.toText = [] (double v) { return juce::String (syncLengths()[(size_t) juce::jlimit (0, (int) syncLengths().size() - 1, (int) v)].name); };
+    syncLength.stepper = [] (double v, int steps) { return v + steps; };
+    syncLength.fromText = [] (const juce::String& t) -> std::optional<double>
+    {
+        const auto s = t.trim().toLowerCase();
+        for (int i = 0; i < (int) syncLengths().size(); ++i)
+            if (s == juce::String (syncLengths()[(size_t) i].name).toLowerCase())
+                return i;
+        if (s.contains ("/"))
+        {
+            const int d = s.fromFirstOccurrenceOf ("/", false, false).getIntValue();
+            for (int i = 0; i < (int) syncLengths().size(); ++i)
+                if (syncLengths()[(size_t) i].wholeNotes > 0 && std::abs (1.0 / syncLengths()[(size_t) i].wholeNotes - d) < 0.5)
+                    return i;
+            return std::nullopt;
+        }
+        if (s.containsAnyOf ("0123456789"))
+            return 5 + juce::jlimit (1, 128, s.getIntValue());   // bars
+        return std::nullopt;
+    };
+
+    bindField (timeLength, SplishID::TimeLength);
+    timeLength.setMode (ValueField::Mode::Log);
+    timeLength.toText = formatMs;
+    timeLength.fromText = parseMs;
+
+    // ---- notes
+    bindField (noteCount, SplishID::NoteCount);
+    noteCount.setMode (ValueField::Mode::Log);
+    noteCount.toText = [this] (double v)
+    {
+        auto params = proc.snapshotParams();
+        if (params.lengthMode == LengthMode::Time)
+            return withThousands (juce::jmin ((int) v, params.maxNotes));
+        params.noteCount = (int) v;
+        const auto c = resolveClip (params, proc.getHostInfo());
+        return withThousands (c.count) + "  (" + juce::String (c.division) + ")";
+    };
+    noteCount.stepper = nullptr;
+    noteCount.fromText = [] (const juce::String& t) -> std::optional<double>
+    {
+        auto s = t.removeCharacters (" ,.");
+        if (! s.containsAnyOf ("0123456789")) return std::nullopt;
+        return s.getDoubleValue();
+    };
+
+    tripBtn = &makeToggle ("T", blue);
+    dotBtn = &makeToggle ("D", blue);
+    tripBtn->setTooltip ("Allow triplet note counts");
+    dotBtn->setTooltip ("Allow dotted note counts");
+    bindToggle (*tripBtn, SplishID::Triplets);
+    bindToggle (*dotBtn, SplishID::Dotted);
+
+    bindField (maxNotes, SplishID::MaxNotes);
+    maxNotes.setMode (ValueField::Mode::Log);
+    maxNotes.toText = [] (double v) { return withThousands ((int) v); };
+    maxNotes.setTooltip ("Safety filter: never generate more notes than this");
+
+    // ---- key
+    bindField (root, SplishID::Root);
+    root.setLinearPixels (900.0);
+    root.toText = [] (double v) { return juce::String (noteName ((int) v)); };
+    root.fromText = parseNote;
+
+    scaleBtn = &makeToggle ("SCALE", orange);
+    bindToggle (*scaleBtn, SplishID::ScaleOn);
+    addAndMakeVisible (scaleBox);
+    bindCombo (scaleBox, SplishID::Scale);
+
+    // ---- arp
+    arpBtn = &makeToggle ("ARP", pink);
+    bindToggle (*arpBtn, SplishID::ArpOn);
+    addAndMakeVisible (chordBox);
+    bindCombo (chordBox, SplishID::Chord);
+    bindField (octaves, SplishID::Octaves);
+    octaves.setLinearPixels (120.0);
+    addAndMakeVisible (arpTypeBox);
+    bindCombo (arpTypeBox, SplishID::ArpType);
+
+    // ---- seed
+    bindField (seed, SplishID::Seed);
+    seed.stepper = [] (double v, int steps) { return v + steps; };
+    newSeedBtn = &makeToggle ("NEW SEED", orange);
+    newSeedBtn->setClickingTogglesState (false);
+    newSeedBtn->onClick = [this] { proc.randomiseSeed(); };
+    newSeedBtn->setTooltip ("Roll a new random seed for scatter and random arp");
+
+    // ---- scatter (under the curve editor, scatter tab)
+    scUp = &makeToggle ("UP", purple);
+    scDown = &makeToggle ("DOWN", purple);
+    scBi = &makeToggle ("BIPOLAR", purple);
+    bindChoiceButtons ({ scUp, scDown, scBi }, SplishID::ScatterDir);
+    bindField (scatterAmount, SplishID::ScatterAmount);
+    scatterAmount.setLinearPixels (400.0);
+    scatterAmount.toText = [] (double v) { return juce::String ((int) v) + " st"; };
+    bindField (scatterChance, SplishID::ScatterChance);
+    scatterChance.toText = [] (double v) { return juce::String (v, 1) + " %"; };
+    scatterAmount.setAccent (purple);
+    scatterChance.setAccent (purple);
+
+    // ---- curve tabs
+    for (int i = 0; i < NumCurves; ++i)
+    {
+        auto& b = makeToggle (juce::String (curveName ((CurveId) i)).toUpperCase(), curveColour (i));
+        b.setClickingTogglesState (false);
+        b.onClick = [this, i] { selectTab ((CurveId) i); };
+        tabs[(size_t) i] = &b;
+    }
+
+    overlay.setRange (0.0, 100.0, false);
+    overlay.setValue (proc.getOverlayOpacity() * 100.0);
+    overlay.toText = [] (double v) { return juce::String ((int) std::round (v)) + " %"; };
+    overlay.onChange = [this] (double v)
+    {
+        proc.setOverlayOpacity ((float) v / 100.0f);
+        curveEditor.setOverlayOpacity ((float) v / 100.0f);
+    };
+    overlay.setTooltip ("Opacity of the other curves behind the one you edit");
+    curveEditor.setOverlayOpacity (proc.getOverlayOpacity());
+
+    curveEditor.onCurveChanged = [this] (CurveId id, const Curve& c) { proc.setCurve (id, c); };
+    curveEditor.onSelectionChanged = [this] { updateNodeFields(); };
+
+    nodePos.setRange (0.0, 1.0, false);
+    nodePos.setLinearPixels (600.0);
+    nodePos.toText = [this] (double x) { return timeline.label (x * timeline.length); };
+    nodePos.fromText = [this] (const juce::String& t) -> std::optional<double>
+    {
+        if (! t.containsAnyOf ("0123456789"))
+            return std::nullopt;
+        if (! timeline.beats)
+        {
+            const auto ms = parseMs (t.endsWithIgnoreCase ("s") ? t : t + "s");
+            return ms ? std::optional<double> (*ms / 1000.0 / timeline.length) : std::nullopt;
+        }
+        auto parts = juce::StringArray::fromTokens (t, ".", "");
+        const double bar = parts[0].getDoubleValue() - 1.0;
+        const double beat = parts.size() > 1 ? parts[1].getDoubleValue() - 1.0 : 0.0;
+        const double six = parts.size() > 2 ? parts[2].getDoubleValue() - 1.0 : 0.0;
+        return (bar * timeline.beatsPerBar + beat + six / 16.0) / timeline.length;
+    };
+    nodePos.onChange = [this] (double x) { curveEditor.setSelectedNodeX (x); };
+
+    nodeValue.onChange = [this] (double v) { curveEditor.setSelectedNodeY (curveY (curveEditor.getActive(), v)); };
+
+    selectTab (Distribution);
+    {
+        std::array<Curve, NumCurves> all;
+        for (int i = 0; i < NumCurves; ++i) all[(size_t) i] = proc.getCurve ((CurveId) i);
+        curveEditor.setCurves (all);
+    }
+
+    setResizable (true, true);
+    setResizeLimits (1000, 680, 3200, 2200);
+    setSize (1400, 900);
+
+    refreshFromPattern();
+    startTimerHz (30);
+}
+
+SplishAudioProcessorEditor::~SplishAudioProcessorEditor()
+{
+    stopTimer();
+    setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+juce::TextButton& SplishAudioProcessorEditor::makeToggle (const juce::String& text, juce::Colour accent)
+{
+    auto b = std::make_unique<juce::TextButton> (text);
+    b->setColour (juce::TextButton::buttonOnColourId, accent);
+    b->setClickingTogglesState (true);
+    addAndMakeVisible (*b);
+    buttons.push_back (std::move (b));
+    return *buttons.back();
+}
+
+void SplishAudioProcessorEditor::bindToggle (juce::TextButton& b, const juce::String& id)
+{
+    buttonAttachments.push_back (std::make_unique<juce::ButtonParameterAttachment> (*proc.apvts.getParameter (id), b));
+}
+
+void SplishAudioProcessorEditor::bindChoiceButtons (std::vector<juce::TextButton*> bs, const juce::String& id)
+{
+    auto* param = proc.apvts.getParameter (id);
+    auto att = std::make_unique<juce::ParameterAttachment> (*param, [this, bs] (float v)
+    {
+        for (int i = 0; i < (int) bs.size(); ++i)
+            bs[(size_t) i]->setToggleState ((int) std::round (v) == i, juce::dontSendNotification);
+        updateVisibility();
+    });
+    auto* raw = att.get();
+    for (int i = 0; i < (int) bs.size(); ++i)
+    {
+        bs[(size_t) i]->setClickingTogglesState (false);
+        bs[(size_t) i]->onClick = [raw, i] { raw->setValueAsCompleteGesture ((float) i); };
+    }
+    raw->sendInitialUpdate();
+    paramAttachments.push_back (std::move (att));
+}
+
+void SplishAudioProcessorEditor::bindCombo (juce::ComboBox& box, const juce::String& id)
+{
+    auto* param = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (id));
+    jassert (param != nullptr);
+    box.addItemList (param->choices, 1);
+    comboAttachments.push_back (std::make_unique<juce::ComboBoxParameterAttachment> (*param, box));
+}
+
+void SplishAudioProcessorEditor::bindField (ValueField& f, const juce::String& id)
+{
+    fieldAttachments.push_back (std::make_unique<FieldAttachment> (*proc.apvts.getParameter (id), f));
+}
+
+//==============================================================================
+void SplishAudioProcessorEditor::selectTab (CurveId id)
+{
+    for (int i = 0; i < NumCurves; ++i)
+        tabs[(size_t) i]->setToggleState (i == id, juce::dontSendNotification);
+    curveEditor.setActive (id);
+
+    switch (id)
+    {
+        case Pitch:    nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String (noteName ((int) v)); }; nodeValue.fromText = parseNote; break;
+        case Velocity: nodeValue.setRange (1.0, 127.0, true); nodeValue.toText = nullptr; nodeValue.fromText = nullptr; break;
+        case NoteLength: nodeValue.setRange (0.0, 200.0, false); nodeValue.toText = [] (double v) { return juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
+        default:       nodeValue.setRange (0.0, 100.0, false); nodeValue.toText = [] (double v) { return juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
+    }
+    nodeValue.setAccent (curveColour (id));
+    nodePos.setAccent (curveColour (id));
+    updateNodeFields();
+    updateVisibility();
+}
+
+void SplishAudioProcessorEditor::updateNodeFields()
+{
+    const int sel = curveEditor.getSelectedNode();
+    const auto& c = curveEditor.activeCurve();
+    const bool has = sel >= 0 && sel < (int) c.nodes.size();
+    nodePos.setEnabled (has && sel > 0 && sel + 1 < (int) c.nodes.size());
+    nodeValue.setEnabled (has);
+    nodePos.setAlpha (nodePos.isEnabled() ? 1.0f : 0.4f);
+    nodeValue.setAlpha (has ? 1.0f : 0.4f);
+    if (has)
+    {
+        nodePos.setValue (c.nodes[(size_t) sel].x);
+        nodeValue.setValue (curveValue (curveEditor.getActive(), c.nodes[(size_t) sel].y));
+    }
+    nodePos.repaint();
+    nodeValue.repaint();
+}
+
+void SplishAudioProcessorEditor::updateVisibility()
+{
+    if (syncBtn == nullptr || timeBtn == nullptr)
+        return;
+    const bool sync = syncBtn->getToggleState();
+    syncLength.setVisible (sync);
+    timeLength.setVisible (! sync);
+    if (tripBtn != nullptr) tripBtn->setVisible (sync);
+    if (dotBtn != nullptr) dotBtn->setVisible (sync);
+
+    const bool scatterTab = curveEditor.getActive() == Scatter;
+    for (juce::Component* c : { (juce::Component*) scUp, (juce::Component*) scDown, (juce::Component*) scBi,
+                                (juce::Component*) &scatterAmount, (juce::Component*) &scatterChance })
+        if (c != nullptr) c->setVisible (scatterTab);
+}
+
+//==============================================================================
+void SplishAudioProcessorEditor::timerCallback()
+{
+    if (proc.getPatternVersion() != seenVersion)
+        refreshFromPattern();
+    const double ph = proc.getPlayheadFraction();
+    pianoRoll.setPlayhead (ph);
+}
+
+void SplishAudioProcessorEditor::refreshFromPattern()
+{
+    seenVersion = proc.getPatternVersion();
+    pattern = proc.getLatestPattern();
+    const auto params = proc.snapshotParams();
+    const auto host = proc.getHostInfo();
+
+    if (pattern != nullptr)
+    {
+        timeline.setClip (pattern->clip.length, pattern->clip.beats, host.beatsPerBar, params.triplets);
+        pianoRoll.setPattern (pattern);
+    }
+    pianoRoll.setScale (params.rootNote, params.scaleEnabled ? scaleMask (params.scaleIndex) : (std::uint16_t) 0);
+
+    std::array<Curve, NumCurves> all;
+    for (int i = 0; i < NumCurves; ++i) all[(size_t) i] = proc.getCurve ((CurveId) i);
+    curveEditor.setCurves (all);
+    updateNodeFields();
+
+    // the note count shown depends on length / triplets / dotted / max
+    if (params.lengthMode == LengthMode::Sync)
+    {
+        const double beats = syncLengthBeats (params.syncLengthIndex, host.beatsPerBar);
+        const int cap = params.maxNotes;
+        const bool trip = params.triplets, dot = params.dotted;
+        noteCount.stepper = [this, beats, cap, trip, dot] (double v, int steps)
+        {
+            const auto opts = syncCountOptions (beats, trip, dot, cap);
+            if (opts.empty()) return v;
+            auto params2 = proc.snapshotParams();
+            params2.noteCount = (int) v;
+            const int current = resolveClip (params2, proc.getHostInfo()).count;
+            int idx = 0;
+            for (int i = 0; i < (int) opts.size(); ++i)
+                if (opts[(size_t) i].count == current) idx = i;
+            return (double) opts[(size_t) juce::jlimit (0, (int) opts.size() - 1, idx + steps)].count;
+        };
+    }
+    else
+        noteCount.stepper = nullptr;
+    noteCount.repaint();
+    updateVisibility();
+}
+
+void SplishAudioProcessorEditor::dragClipOut()
+{
+    auto p = proc.getLatestPattern();
+    if (p == nullptr || p->notes.empty())
+        return;
+    const auto host = proc.getHostInfo();
+    const auto file = SplishMidi::writeTempFile (*p, host.bpm, host.beatsPerBar);
+    if (file.existsAsFile())
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+}
+
+//==============================================================================
+void SplishAudioProcessorEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (bg);
+
+    g.setColour (panel);
+    g.fillRect (topBar);
+    g.fillRect (controlsPanel);
+    g.fillRect (curvePanel);
+
+    auto title = topBar.reduced (16, 0);
+    g.setColour (orange);
+    g.setFont (font (26.0f, true));
+    g.drawText ("SPLISH", title.removeFromLeft (120), juce::Justification::centredLeft);
+    g.setColour (textDim);
+    g.setFont (font (12.0f));
+    g.drawText ("procedural MIDI clips  |  drag the piano roll onto a MIDI track",
+                title.removeFromLeft (420), juce::Justification::centredLeft);
+
+    // section labels in the controls panel
+    g.setFont (font (11.0f, true));
+    const int rowH = (controlsPanel.getHeight() - 20) / 4;
+    const char* names[] = { "LENGTH", "NOTES", "KEY", "ARP" };
+    const juce::Colour cols[] = { orange, blue, teal, pink };
+    for (int i = 0; i < 4; ++i)
+    {
+        auto r = juce::Rectangle<int> (controlsPanel.getX() + 12, controlsPanel.getY() + 10 + i * rowH, 70, rowH);
+        g.setColour (cols[i]);
+        g.fillRect (r.getX(), r.getCentreY() - 8, 3, 16);
+        g.setColour (text);
+        g.drawText (names[i], r.withTrimmedLeft (9), juce::Justification::centredLeft);
+    }
+}
+
+void SplishAudioProcessorEditor::resized()
+{
+    auto r = getLocalBounds();
+    topBar = r.removeFromTop (52);
+    {
+        auto t = topBar.reduced (12, 9);
+        newSeedBtn->setBounds (t.removeFromRight (100));
+        t.removeFromRight (8);
+        seed.setBounds (t.removeFromRight (150));
+    }
+
+    r.reduce (8, 0);
+    r.removeFromBottom (8);
+    const int bottomH = juce::jlimit (280, 420, (int) (getHeight() * 0.40));
+    auto bottom = r.removeFromBottom (bottomH);
+    r.removeFromBottom (8);
+    r.removeFromTop (8);
+    pianoRoll.setBounds (r);
+
+    controlsPanel = bottom.removeFromLeft (juce::jlimit (440, 560, getWidth() / 3));
+    bottom.removeFromLeft (8);
+    curvePanel = bottom;
+
+    // controls
+    {
+        auto c = controlsPanel.reduced (12, 10);
+        const int rowH = c.getHeight() / 4;
+        const int fieldH = juce::jmin (42, rowH - 8);
+        auto row = [&] { auto x = c.removeFromTop (rowH).withSizeKeepingCentre (c.getWidth(), fieldH); x.removeFromLeft (80); return x; };
+
+        auto lr = row();
+        auto modes = lr.removeFromLeft (120);
+        syncBtn->setBounds (modes.removeFromLeft (58));
+        modes.removeFromLeft (4);
+        timeBtn->setBounds (modes);
+        lr.removeFromLeft (8);
+        syncLength.setBounds (lr);
+        timeLength.setBounds (lr);
+
+        auto nr = row();
+        maxNotes.setBounds (nr.removeFromRight (110));
+        nr.removeFromRight (8);
+        dotBtn->setBounds (nr.removeFromRight (32));
+        nr.removeFromRight (4);
+        tripBtn->setBounds (nr.removeFromRight (32));
+        nr.removeFromRight (8);
+        noteCount.setBounds (nr);
+
+        auto kr = row();
+        root.setBounds (kr.removeFromLeft (80));
+        kr.removeFromLeft (8);
+        scaleBtn->setBounds (kr.removeFromLeft (64));
+        kr.removeFromLeft (8);
+        scaleBox.setBounds (kr);
+
+        auto ar = row();
+        arpBtn->setBounds (ar.removeFromLeft (50));
+        ar.removeFromLeft (8);
+        const int w = (ar.getWidth() - 16) / 3;
+        chordBox.setBounds (ar.removeFromLeft (w + 10));
+        ar.removeFromLeft (8);
+        octaves.setBounds (ar.removeFromLeft (w - 20));
+        ar.removeFromLeft (8);
+        arpTypeBox.setBounds (ar);
+    }
+
+    // curves
+    {
+        auto c = curvePanel.reduced (10, 8);
+        auto tabRow = c.removeFromTop (28);
+        overlay.setBounds (tabRow.removeFromRight (130));
+        tabRow.removeFromRight (10);
+        const int tw = tabRow.getWidth() / NumCurves;
+        for (int i = 0; i < NumCurves; ++i)
+            tabs[(size_t) i]->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
+
+        c.removeFromTop (6);
+        auto fieldRow = c.removeFromBottom (40);
+        c.removeFromBottom (6);
+        curveEditor.setBounds (c);
+
+        nodePos.setBounds (fieldRow.removeFromLeft (150));
+        fieldRow.removeFromLeft (8);
+        nodeValue.setBounds (fieldRow.removeFromLeft (150));
+        fieldRow.removeFromLeft (24);
+        scUp->setBounds (fieldRow.removeFromLeft (50).reduced (0, 6));
+        fieldRow.removeFromLeft (4);
+        scDown->setBounds (fieldRow.removeFromLeft (62).reduced (0, 6));
+        fieldRow.removeFromLeft (4);
+        scBi->setBounds (fieldRow.removeFromLeft (78).reduced (0, 6));
+        fieldRow.removeFromLeft (8);
+        scatterAmount.setBounds (fieldRow.removeFromLeft (140));
+        fieldRow.removeFromLeft (8);
+        scatterChance.setBounds (fieldRow.removeFromLeft (140));
+    }
+}
