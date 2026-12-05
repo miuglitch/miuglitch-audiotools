@@ -3,6 +3,7 @@ project(MiuglitchAudioTools VERSION 0.2.0 LANGUAGES C CXX)
 
 # One build for everything:
 #   dsp/      -> GlitchCore static library (pure C++17, no JUCE)
+#   seq/      -> MiuglitchSeq static library (MIDI generators, no JUCE)
 #   plugins/  -> one JUCE plugin per folder, each linking GlitchCore
 #
 # Typical Windows configure:
@@ -17,6 +18,7 @@ set(MIUGLITCH_JUCE_VERSION "8.0.13" CACHE STRING "JUCE tag to download when JUCE
 set(JUCE_PATH "" CACHE PATH "Local JUCE checkout, e.g. D:/SDKs/JUCE (empty = download JUCE ${MIUGLITCH_JUCE_VERSION})")
 
 add_subdirectory(dsp)
+add_subdirectory(seq)
 
 if (MIUGLITCH_BUILD_TESTS)
     enable_testing()
@@ -41,4 +43,5 @@ if (MIUGLITCH_BUILD_PLUGINS)
     add_subdirectory(plugins/smudge)
     add_subdirectory(plugins/polychromatic)
     add_subdirectory(plugins/particulate)
+    add_subdirectory(plugins/splish)
 endif()

@@ -1,0 +1,289 @@
+// Offline tests for the Splish generator (seq/splish). No JUCE.
+// These pin the note output, so the Splish plugin and Splaesh can't drift.
+#include "seq/splish/splish.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdint>
+
+using namespace Splish;
+
+static int failures = 0;
+#define CHECK(cond) do { if (! (cond)) { std::printf ("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+
+static bool near (double a, double b, double eps = 1e-9) { return std::abs (a - b) <= eps; }
+
+static Pattern gen (const SplishParams& p) { return generate (p, resolveClip (p, {})); }
+
+// Checksum over values quantised to 1e-6 so it is stable across compilers.
+static std::uint64_t checksum (const Pattern& pat)
+{
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&] (std::int64_t v) { h ^= (std::uint64_t) v; h *= 1099511628211ull; };
+    for (const auto& n : pat.notes)
+    {
+        mix (std::llround (n.start * 1e6));
+        mix (std::llround (n.length * 1e6));
+        mix (n.pitch);
+        mix (n.velocity);
+    }
+    return h;
+}
+
+static void testDefaults()
+{
+    SplishParams p;     // 4 bars, 16 notes, C3, no scale
+    const auto pat = gen (p);
+    CHECK (pat.clip.beats);
+    CHECK (near (pat.clip.length, 16.0));
+    CHECK (pat.clip.count == 16);
+    CHECK (pat.clip.division == "1/4");
+    CHECK (pat.notes.size() == 16);
+    for (size_t i = 0; i < pat.notes.size(); ++i)
+    {
+        CHECK (near (pat.notes[i].start, (double) i));
+        CHECK (pat.notes[i].pitch == 60);
+        CHECK (pat.notes[i].velocity == 100);
+        CHECK (pat.notes[i].length <= 1.0 + 1e-9);
+    }
+    // 100% at the start: back to back. 98% at the end: a small gap.
+    CHECK (near (pat.notes.front().length, 1.0, 1e-6));
+    CHECK (pat.notes.back().length < 0.99 && pat.notes.back().length > 0.97);
+}
+
+static void testSyncCounts()
+{
+    // 8 bars = 32 beats
+    auto straight = syncCountOptions (32.0, false, false, kMaxNotes);
+    bool has400 = false, has256 = false, has48 = false;
+    for (auto& o : straight) { has400 |= o.count == 400; has256 |= o.count == 256; has48 |= o.count == 48; }
+    CHECK (! has400);
+    CHECK (has256);
+    CHECK (! has48);
+
+    auto trip = syncCountOptions (32.0, true, false, kMaxNotes);
+    for (auto& o : trip) has48 |= o.count == 48;
+    CHECK (has48);
+
+    // asking for 400 notes over 8 bars snaps to a musical count
+    SplishParams p;
+    p.syncLengthIndex = 6 + 7;   // 8 bars
+    p.noteCount = 400;
+    auto c = resolveClip (p, {});
+    CHECK (c.count == 512);
+    CHECK (c.division == "1/64");
+
+    // max notes filter
+    p.maxNotes = 300;
+    c = resolveClip (p, {});
+    CHECK (c.count == 256);
+}
+
+static void testFreeTime()
+{
+    SplishParams p;
+    p.lengthMode = LengthMode::Time;
+    p.timeLengthMs = 1000.0;
+    p.noteCount = 400;
+    p.maxNotes = kMaxNotes;
+    auto pat = gen (p);
+    CHECK (! pat.clip.beats);
+    CHECK (pat.notes.size() == 400);
+    CHECK (near (pat.notes[1].start, 1.0 / 400.0));
+
+    p.noteCount = 500000;
+    pat = gen (p);
+    CHECK (pat.notes.size() == 500000);
+}
+
+static void testDistribution()
+{
+    SplishParams p;
+    p.noteCount = 64;
+    p.curves[Distribution] = Curve::line (0.0, 1.0);   // speeds up
+    auto pat = gen (p);
+    CHECK (near (pat.notes.front().start, 0.0));
+    const double firstGap = pat.notes[1].start - pat.notes[0].start;
+    const double lastGap = pat.notes[63].start - pat.notes[62].start;
+    CHECK (firstGap > lastGap * 4.0);
+    for (size_t i = 1; i < pat.notes.size(); ++i)
+        CHECK (pat.notes[i].start > pat.notes[i - 1].start);
+
+    // 0% everywhere is still even (density is relative)
+    p.curves[Distribution] = Curve::flat (0.0);
+    pat = gen (p);
+    CHECK (near (pat.notes[5].start, 5.0 * 16.0 / 64.0, 1e-6));
+}
+
+static void testPitchAndScale()
+{
+    SplishParams p;
+    p.noteCount = 16;
+    p.curves[Pitch] = Curve::line (curveY (Pitch, 31), curveY (Pitch, 91));   // G1 -> G6
+    auto pat = gen (p);
+    CHECK (pat.notes.front().pitch == 31);
+    CHECK (pat.notes.back().pitch > 80);
+    for (size_t i = 1; i < pat.notes.size(); ++i)
+        CHECK (pat.notes[i].pitch >= pat.notes[i - 1].pitch);
+
+    p.scaleEnabled = true;
+    p.scaleIndex = 0;   // C major
+    pat = gen (p);
+    for (auto& n : pat.notes)
+        CHECK (inScale (n.pitch, 60, scaleMask (0)));
+
+    CHECK (noteName (60) == "C3");
+    CHECK (noteName (0) == "C-2");
+    CHECK (snapToScale (61, 60, scaleMask (0)) == 60);   // C#: tie goes down
+    CHECK (scaleStep (60, 2, 60, scaleMask (0)) == 64);
+}
+
+static void testScatter()
+{
+    SplishParams p;
+    p.noteCount = 256;
+    p.scatterChance = 1.0;
+    p.scatterAmount = 5;
+    p.scatterDir = ScatterDir::Up;
+    auto pat = gen (p);
+    for (auto& n : pat.notes)
+        CHECK (n.pitch >= 61 && n.pitch <= 65);
+
+    p.scatterDir = ScatterDir::Bipolar;
+    pat = gen (p);
+    bool below = false, above = false;
+    for (auto& n : pat.notes)
+    {
+        CHECK (n.pitch != 60 && n.pitch >= 55 && n.pitch <= 65);
+        below |= n.pitch < 60; above |= n.pitch > 60;
+    }
+    CHECK (below && above);
+
+    p.scatterChance = 0.25;
+    pat = gen (p);
+    int moved = 0;
+    for (auto& n : pat.notes) moved += n.pitch != 60;
+    CHECK (moved > 30 && moved < 100);
+
+    // curve at 0% switches it off
+    p.curves[Scatter] = Curve::flat (0.0);
+    pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.pitch == 60);
+}
+
+static void testArp()
+{
+    SplishParams p;
+    p.noteCount = 8;
+    p.arpEnabled = true;
+    p.chordIndex = 6;           // 1-3-5
+    p.arpType = ArpType::Up;
+    auto pat = gen (p);
+    const int expect[] = { 60, 64, 67, 60, 64, 67, 60, 64 };
+    for (int i = 0; i < 8; ++i) CHECK (pat.notes[(size_t) i].pitch == expect[i]);
+
+    // with C minor on, 1-3-5 is diatonic: C Eb G
+    p.scaleEnabled = true;
+    p.scaleIndex = 1;
+    pat = gen (p);
+    CHECK (pat.notes[1].pitch == 63);
+
+    // two octaves, UpDown
+    p.scaleEnabled = false;
+    p.octaveSteps = 2;
+    p.arpType = ArpType::UpDown;
+    p.noteCount = 16;
+    pat = gen (p);
+    CHECK (pat.notes[5].pitch == 79);   // C E G C' E' G'
+    CHECK (pat.notes[6].pitch == 76);
+
+    // chord: all tones together
+    p.octaveSteps = 1;
+    p.arpType = ArpType::Chord;
+    pat = gen (p);
+    CHECK (pat.notes.size() == 48);
+
+    // amount 0 switches it off
+    p.curves[ArpAmount] = Curve::flat (0.0);
+    pat = gen (p);
+    CHECK (pat.notes.size() == 16);
+    for (auto& n : pat.notes) CHECK (n.pitch == 60);
+
+    CHECK (arpSequence (ArpType::Converge, 4) == (std::vector<int> { 0, 3, 1, 2 }));
+    CHECK (arpSequence (ArpType::ThumbUp, 3) == (std::vector<int> { 0, 1, 0, 2 }));
+}
+
+static void testOverlapAndLength()
+{
+    SplishParams p;
+    p.noteCount = 16;
+    p.curves[NoteLength] = Curve::flat (1.0);   // 200%: legato overlap
+    auto pat = gen (p);
+    // same pitch, so each note is cut where the next one starts
+    for (size_t i = 0; i + 1 < pat.notes.size(); ++i)
+        CHECK (near (pat.notes[i].start + pat.notes[i].length, pat.notes[i + 1].start));
+
+    p.curves[NoteLength] = Curve::flat (0.0);   // 1/4096 note
+    pat = gen (p);
+    CHECK (near (pat.notes[0].length, 1.0 / 1024.0));
+}
+
+static void testCurve()
+{
+    Curve c;
+    c.nodes = { { 0.0, 0.0, 0.0 }, { 0.5, 0.0, 0.0 }, { 0.5, 1.0, 0.0 }, { 1.0, 1.0, 0.0 } };   // a step
+    CHECK (near (c.eval (0.25), 0.0));
+    CHECK (near (c.eval (0.75), 1.0));
+    CHECK (near (c.eval (0.5), 1.0));
+
+    Curve b = Curve::line (0.0, 1.0);
+    b.nodes[0].bend = 0.5;
+    CHECK (b.eval (0.5) < 0.5);
+    b.nodes[0].bend = -0.5;
+    CHECK (b.eval (0.5) > 0.5);
+}
+
+static void testDeterminism()
+{
+    SplishParams p;
+    p.noteCount = 128;
+    p.scaleEnabled = true;
+    p.scaleIndex = 3;
+    p.scatterChance = 0.5;
+    p.arpEnabled = true;
+    p.arpType = ArpType::Random;
+    p.curves[Distribution] = Curve::line (0.2, 0.9);
+    p.curves[Pitch] = Curve::line (curveY (Pitch, 48), curveY (Pitch, 84));
+
+    const auto a = gen (p);
+    const auto b = gen (p);
+    CHECK (checksum (a) == checksum (b));
+
+    // Splaesh path gives the same notes for the same length
+    const auto c = generate (p, clipForLength (p, 16.0, {}));
+    CHECK (checksum (a) == checksum (c));
+
+    p.seed = 2;
+    CHECK (checksum (gen (p)) != checksum (a));
+
+    // Golden value: if this changes, Splish output changed. Update on purpose only.
+    const std::uint64_t golden = checksum (a);
+    std::printf ("golden checksum: %llu\n", (unsigned long long) golden);
+    CHECK (golden == 7767637995985090185ull);
+}
+
+int main()
+{
+    testDefaults();
+    testSyncCounts();
+    testFreeTime();
+    testDistribution();
+    testPitchAndScale();
+    testScatter();
+    testArp();
+    testOverlapAndLength();
+    testCurve();
+    testDeterminism();
+    std::printf (failures == 0 ? "splish_test: all passed\n" : "splish_test: %d failure(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}

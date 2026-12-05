@@ -1,0 +1,131 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "curve.h"
+#include "music.h"
+
+//==============================================================================
+// Splish: a procedural MIDI clip generator.
+//
+// generate() is a pure function: the same SplishParams + ClipSpec always give
+// the same notes, on every machine. The Splish plugin and Splaesh (one
+// SplishParams per step) both call it, so they sound identical.
+//
+// The only thing that differs between the two hosts is where the clip length
+// comes from: Splish resolves it from its own length settings
+// (resolveClip), Splaesh passes the step length (clipForLength).
+//==============================================================================
+namespace Splish
+{
+
+enum class LengthMode { Sync, Time };
+enum class ScatterDir { Up, Down, Bipolar };
+
+enum CurveId
+{
+    Distribution,   // note density over the clip, 50% = even
+    NoteLength,     // 0..200% of the gap to the next note
+    Pitch,          // MIDI note 0..127
+    Scatter,        // 0..100% of the scatter amount
+    ArpAmount,      // 0..100% chance that a note is arpeggiated
+    Velocity,       // 1..127
+    NumCurves
+};
+
+const char* curveName (CurveId id);
+
+constexpr int kMaxNotes = 500000;
+
+struct SplishParams
+{
+    // Length (ignored by clipForLength, i.e. in Splaesh)
+    LengthMode lengthMode = LengthMode::Sync;
+    int syncLengthIndex = defaultSyncLengthIndex();
+    double timeLengthMs = 2000.0;
+
+    // Notes
+    int noteCount = 16;         // snapped to musical divisions when synced
+    bool triplets = false;
+    bool dotted = false;
+    int maxNotes = 10000;       // safety filter on top of noteCount
+
+    // Pitch
+    int rootNote = 60;          // C3
+    bool scaleEnabled = false;
+    int scaleIndex = 0;
+
+    // Scatter
+    ScatterDir scatterDir = ScatterDir::Bipolar;
+    int scatterAmount = 12;     // semitones, 0..48
+    double scatterChance = 0.0; // 0..1
+
+    // Arp
+    bool arpEnabled = false;
+    int chordIndex = 6;         // 1-3-5
+    int octaveSteps = 1;        // 1..4
+    ArpType arpType = ArpType::Up;
+
+    std::uint32_t seed = 1;
+
+    std::array<Curve, NumCurves> curves = defaultCurves();
+
+    static std::array<Curve, NumCurves> defaultCurves();
+};
+
+// Curve y (0..1) <-> the value it stands for.
+double curveValue (CurveId id, double y);
+double curveY (CurveId id, double value);
+std::string curveValueText (CurveId id, double y);
+
+//==============================================================================
+struct HostInfo
+{
+    double bpm = 120.0;
+    double beatsPerBar = 4.0;
+};
+
+struct ClipSpec
+{
+    bool beats = true;      // true: units are quarter-note beats, false: seconds
+    double length = 4.0;    // clip length in units
+    double span = 4.0;      // the notes fill [0, span); span <= length
+    int count = 16;         // number of generated (base) notes
+    double minNoteLength = 1.0 / 1024.0;   // a 1/4096 note, in units
+    std::string division;   // e.g. "1/16T" when synced, empty when free
+};
+
+// A musical note count for a synced length.
+struct CountOption
+{
+    int count;
+    double noteBeats;       // spacing of the notes
+    std::string division;   // "1/16", "1/8T", "1/4D" ...
+};
+
+// Every count the synced note-count control can take, sorted ascending.
+std::vector<CountOption> syncCountOptions (double lengthBeats, bool triplets, bool dotted, int maxCount);
+
+ClipSpec resolveClip (const SplishParams&, const HostInfo&);
+ClipSpec clipForLength (const SplishParams&, double lengthBeats, const HostInfo&);
+
+//==============================================================================
+struct NoteEvent
+{
+    double start;       // units of the ClipSpec
+    double length;
+    std::uint8_t pitch;
+    std::uint8_t velocity;
+};
+
+struct Pattern
+{
+    ClipSpec clip;
+    std::vector<NoteEvent> notes;   // sorted by start, then pitch
+};
+
+Pattern generate (const SplishParams&, const ClipSpec&);
+
+} // namespace Splish

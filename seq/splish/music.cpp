@@ -1,0 +1,198 @@
+#include "music.h"
+#include <algorithm>
+
+namespace Splish
+{
+
+int numScales() { return (int) GlitchCore::kScales.size(); }
+
+const char* scaleName (int index)
+{
+    return GlitchCore::kScales[(size_t) std::clamp (index, 0, numScales() - 1)].name;
+}
+
+std::uint16_t scaleMask (int index)
+{
+    return GlitchCore::kScales[(size_t) std::clamp (index, 0, numScales() - 1)].mask;
+}
+
+static int pitchClass (int pitch, int root)
+{
+    return ((pitch - root) % 12 + 12) % 12;
+}
+
+bool inScale (int pitch, int root, std::uint16_t mask)
+{
+    return (mask >> pitchClass (pitch, root)) & 1u;
+}
+
+int snapToScale (int pitch, int root, std::uint16_t mask)
+{
+    if (mask == 0)
+        return pitch;
+    for (int d = 0; d <= 6; ++d)
+    {
+        if (inScale (pitch - d, root, mask)) return pitch - d;
+        if (inScale (pitch + d, root, mask)) return pitch + d;
+    }
+    return pitch;
+}
+
+int scaleStep (int pitch, int steps, int root, std::uint16_t mask)
+{
+    if (mask == 0)
+        return pitch + steps;
+    const int dir = steps < 0 ? -1 : 1;
+    for (int n = std::abs (steps); n > 0;)
+    {
+        pitch += dir;
+        if (inScale (pitch, root, mask))
+            --n;
+    }
+    return pitch;
+}
+
+int scaleSize (std::uint16_t mask)
+{
+    int n = 0;
+    for (int i = 0; i < 12; ++i)
+        n += (mask >> i) & 1;
+    return n;
+}
+
+std::string noteName (int pitch)
+{
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const int pc = ((pitch % 12) + 12) % 12;
+    const int octave = (pitch - pc) / 12 - 2;
+    return std::string (names[pc]) + std::to_string (octave);
+}
+
+//==============================================================================
+static const ChordDef kChords[] =
+{
+    { "1-2",          2, { 0, 1 },          { 0, 2 } },
+    { "1-3",          2, { 0, 2 },          { 0, 4 } },
+    { "1-b3",         2, { 0, 2 },          { 0, 3 } },
+    { "1-4",          2, { 0, 3 },          { 0, 5 } },
+    { "1-5",          2, { 0, 4 },          { 0, 7 } },
+    { "1-8",          2, { 0, 7 },          { 0, 12 } },
+    { "1-3-5",        3, { 0, 2, 4 },       { 0, 4, 7 } },
+    { "1-b3-5",       3, { 0, 2, 4 },       { 0, 3, 7 } },
+    { "1-2-5",        3, { 0, 1, 4 },       { 0, 2, 7 } },
+    { "1-4-5",        3, { 0, 3, 4 },       { 0, 5, 7 } },
+    { "1-b3-b5",      3, { 0, 2, 4 },       { 0, 3, 6 } },
+    { "1-3-#5",       3, { 0, 2, 4 },       { 0, 4, 8 } },
+    { "1-4-b7",       3, { 0, 3, 6 },       { 0, 5, 10 } },
+    { "1-5-9",        3, { 0, 4, 8 },       { 0, 7, 14 } },
+    { "1-3-5-6",      4, { 0, 2, 4, 5 },    { 0, 4, 7, 9 } },
+    { "1-b3-5-6",     4, { 0, 2, 4, 5 },    { 0, 3, 7, 9 } },
+    { "1-3-5-7",      4, { 0, 2, 4, 6 },    { 0, 4, 7, 11 } },
+    { "1-3-5-b7",     4, { 0, 2, 4, 6 },    { 0, 4, 7, 10 } },
+    { "1-b3-5-b7",    4, { 0, 2, 4, 6 },    { 0, 3, 7, 10 } },
+    { "1-b3-b5-b7",   4, { 0, 2, 4, 6 },    { 0, 3, 6, 10 } },
+    { "1-b3-b5-6",    4, { 0, 2, 4, 5 },    { 0, 3, 6, 9 } },
+    { "1-3-5-9",      4, { 0, 2, 4, 8 },    { 0, 4, 7, 14 } },
+    { "1-3-5-7-9",    5, { 0, 2, 4, 6, 8 }, { 0, 4, 7, 11, 14 } },
+    { "1-b3-5-b7-9",  5, { 0, 2, 4, 6, 8 }, { 0, 3, 7, 10, 14 } },
+    { "1-3-5-b7-9",   5, { 0, 2, 4, 6, 8 }, { 0, 4, 7, 10, 14 } },
+    { "1-3-5-7-9-11", 6, { 0, 2, 4, 6, 8, 10 }, { 0, 4, 7, 11, 14, 17 } },
+};
+
+int numChords() { return (int) (sizeof (kChords) / sizeof (kChords[0])); }
+
+const ChordDef& chord (int index)
+{
+    return kChords[std::clamp (index, 0, numChords() - 1)];
+}
+
+//==============================================================================
+const char* arpTypeName (ArpType t)
+{
+    switch (t)
+    {
+        case ArpType::Up:            return "Up";
+        case ArpType::Down:          return "Down";
+        case ArpType::UpDown:        return "UpDown";
+        case ArpType::DownUp:        return "DownUp";
+        case ArpType::UpAndDown:     return "Up & Down";
+        case ArpType::Converge:      return "Converge";
+        case ArpType::Diverge:       return "Diverge";
+        case ArpType::ConAndDiverge: return "Con & Diverge";
+        case ArpType::PinkyUp:       return "Pinky Up";
+        case ArpType::ThumbUp:       return "Thumb Up";
+        case ArpType::Random:        return "Random";
+        case ArpType::Chord:         return "Chord";
+        case ArpType::NumTypes:      break;
+    }
+    return "";
+}
+
+std::vector<int> arpSequence (ArpType t, int m)
+{
+    std::vector<int> s;
+    if (m <= 0)
+        return s;
+    if (m == 1 && t != ArpType::Random && t != ArpType::Chord)
+        return { 0 };
+
+    auto up = [&] { for (int i = 0; i < m; ++i) s.push_back (i); };
+    auto down = [&] { for (int i = m - 1; i >= 0; --i) s.push_back (i); };
+    auto converge = [&] (std::vector<int>& out)
+    {
+        for (int lo = 0, hi = m - 1; lo <= hi; ++lo, --hi)
+        {
+            out.push_back (lo);
+            if (hi != lo) out.push_back (hi);
+        }
+    };
+
+    switch (t)
+    {
+        case ArpType::Up:        up(); break;
+        case ArpType::Down:      down(); break;
+        case ArpType::UpDown:    up(); for (int i = m - 2; i >= 1; --i) s.push_back (i); break;
+        case ArpType::DownUp:    down(); for (int i = 1; i <= m - 2; ++i) s.push_back (i); break;
+        case ArpType::UpAndDown: up(); down(); break;
+        case ArpType::Converge:  converge (s); break;
+        case ArpType::Diverge:   converge (s); std::reverse (s.begin(), s.end()); break;
+        case ArpType::ConAndDiverge:
+        {
+            converge (s);
+            std::vector<int> d (s.rbegin(), s.rend());
+            s.insert (s.end(), d.begin() + 1, d.end() - 1);
+            break;
+        }
+        case ArpType::PinkyUp:   for (int i = 0; i < m - 1; ++i) { s.push_back (i); s.push_back (m - 1); } break;
+        case ArpType::ThumbUp:   for (int i = 1; i < m; ++i) { s.push_back (0); s.push_back (i); } break;
+        case ArpType::Random:
+        case ArpType::Chord:
+        case ArpType::NumTypes:  break;
+    }
+    return s;
+}
+
+//==============================================================================
+const std::vector<SyncLength>& syncLengths()
+{
+    static const std::vector<SyncLength> list = []
+    {
+        std::vector<SyncLength> l;
+        for (int d : { 64, 32, 16, 8, 4, 2 })
+            l.push_back ({ "1/" + std::to_string (d), 1.0 / d, 0 });
+        for (int b = 1; b <= 128; ++b)
+            l.push_back ({ std::to_string (b) + (b == 1 ? " bar" : " bars"), 0.0, b });
+        return l;
+    }();
+    return list;
+}
+
+int defaultSyncLengthIndex() { return 6 + 3; }
+
+double syncLengthBeats (int index, double beatsPerBar)
+{
+    const auto& l = syncLengths()[(size_t) std::clamp (index, 0, (int) syncLengths().size() - 1)];
+    return l.bars > 0 ? l.bars * beatsPerBar : l.wholeNotes * 4.0;
+}
+
+} // namespace Splish

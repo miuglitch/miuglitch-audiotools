@@ -1,0 +1,344 @@
+#include "splish.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace Splish
+{
+
+const char* curveName (CurveId id)
+{
+    switch (id)
+    {
+        case Distribution: return "Distribution";
+        case NoteLength:   return "Note Length";
+        case Pitch:        return "Pitch";
+        case Scatter:      return "Scatter";
+        case ArpAmount:    return "Arp Amount";
+        case Velocity:     return "Velocity";
+        case NumCurves:    break;
+    }
+    return "";
+}
+
+std::array<Curve, NumCurves> SplishParams::defaultCurves()
+{
+    std::array<Curve, NumCurves> c;
+    c[Distribution] = Curve::flat (0.5);
+    c[NoteLength]   = Curve::line (curveY (NoteLength, 100.0), curveY (NoteLength, 98.0));
+    c[Pitch]        = Curve::flat (curveY (Pitch, 60.0));
+    c[Scatter]      = Curve::flat (1.0);
+    c[ArpAmount]    = Curve::flat (1.0);
+    c[Velocity]     = Curve::flat (curveY (Velocity, 100.0));
+    return c;
+}
+
+double curveValue (CurveId id, double y)
+{
+    y = std::clamp (y, 0.0, 1.0);
+    switch (id)
+    {
+        case NoteLength: return y * 200.0;
+        case Pitch:      return y * 127.0;
+        case Velocity:   return 1.0 + y * 126.0;
+        default:         return y * 100.0;
+    }
+}
+
+double curveY (CurveId id, double v)
+{
+    switch (id)
+    {
+        case NoteLength: return std::clamp (v / 200.0, 0.0, 1.0);
+        case Pitch:      return std::clamp (v / 127.0, 0.0, 1.0);
+        case Velocity:   return std::clamp ((v - 1.0) / 126.0, 0.0, 1.0);
+        default:         return std::clamp (v / 100.0, 0.0, 1.0);
+    }
+}
+
+std::string curveValueText (CurveId id, double y)
+{
+    const double v = curveValue (id, y);
+    char buf[32];
+    switch (id)
+    {
+        case Pitch:    return noteName ((int) std::lround (v));
+        case Velocity: std::snprintf (buf, sizeof buf, "%d", (int) std::lround (v)); break;
+        default:       std::snprintf (buf, sizeof buf, "%.1f%%", v); break;
+    }
+    return buf;
+}
+
+//==============================================================================
+std::vector<CountOption> syncCountOptions (double lengthBeats, bool triplets, bool dotted, int maxCount)
+{
+    std::vector<CountOption> opts;
+    maxCount = std::clamp (maxCount, 1, kMaxNotes);
+
+    struct Family { double factor; const char* suffix; bool on; };
+    const Family families[] = { { 1.0, "", true }, { 2.0 / 3.0, "T", triplets }, { 1.5, "D", dotted } };
+
+    for (const auto& f : families)
+    {
+        if (! f.on)
+            continue;
+        // note values from 128 whole notes down to a 1/4096 note
+        for (int k = -7; k <= 12; ++k)
+        {
+            const double noteBeats = 4.0 * std::ldexp (1.0, -k) * f.factor;
+            if (noteBeats > lengthBeats * (1.0 + 1e-9))
+                continue;
+            const double exact = lengthBeats / noteBeats;
+            const int count = (int) std::floor (exact + 1e-9);
+            if (count < 1 || count > maxCount)
+                continue;
+
+            std::string name;
+            if (k <= 0) name = std::to_string (1 << -k) + "/1";
+            else        name = "1/" + std::to_string (1 << k);
+            name += f.suffix;
+
+            // keep the first (straight before triplet before dotted) per count
+            if (std::none_of (opts.begin(), opts.end(), [&] (const CountOption& o) { return o.count == count; }))
+                opts.push_back ({ count, noteBeats, name });
+        }
+    }
+    std::sort (opts.begin(), opts.end(), [] (const CountOption& a, const CountOption& b) { return a.count < b.count; });
+    return opts;
+}
+
+static ClipSpec syncedClip (const SplishParams& p, double lengthBeats)
+{
+    ClipSpec c;
+    c.beats = true;
+    c.length = std::max (lengthBeats, 1e-6);
+    c.minNoteLength = 1.0 / 1024.0;
+
+    const int cap = std::clamp (p.maxNotes, 1, kMaxNotes);
+    auto opts = syncCountOptions (c.length, p.triplets, p.dotted, cap);
+    if (opts.empty())
+    {
+        // shorter than a 1/4096 note: one note over the whole clip
+        c.count = 1;
+        c.span = c.length;
+        return c;
+    }
+
+    const CountOption* best = &opts.front();
+    for (const auto& o : opts)
+        if (std::abs (o.count - p.noteCount) < std::abs (best->count - p.noteCount))
+            best = &o;
+
+    c.count = best->count;
+    c.span = std::min (c.length, best->count * best->noteBeats);
+    c.division = best->division;
+    return c;
+}
+
+ClipSpec resolveClip (const SplishParams& p, const HostInfo& h)
+{
+    if (p.lengthMode == LengthMode::Sync)
+        return syncedClip (p, syncLengthBeats (p.syncLengthIndex, h.beatsPerBar));
+
+    ClipSpec c;
+    c.beats = false;
+    c.length = std::max (p.timeLengthMs, 0.01) / 1000.0;
+    c.span = c.length;
+    c.count = std::clamp (p.noteCount, 1, std::clamp (p.maxNotes, 1, kMaxNotes));
+    c.minNoteLength = (1.0 / 1024.0) * 60.0 / std::max (h.bpm, 1.0);
+    return c;
+}
+
+ClipSpec clipForLength (const SplishParams& p, double lengthBeats, const HostInfo&)
+{
+    return syncedClip (p, lengthBeats);
+}
+
+//==============================================================================
+namespace
+{
+    // Stateless per-note random numbers: the value for note i never depends
+    // on how many notes came before it.
+    double rand01 (std::uint32_t seed, std::uint64_t index, std::uint64_t stream)
+    {
+        std::uint64_t z = ((std::uint64_t) seed << 32) ^ (index * 0x9E3779B97F4A7C15ull) ^ (stream * 0xD1B54A32D192ED03ull);
+        z += 0x9E3779B97F4A7C15ull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z ^= z >> 31;
+        return (double) (z >> 11) * (1.0 / 9007199254740992.0);
+    }
+
+    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom };
+
+    // Note onsets (0..1 of the span) from the distribution curve, read as a
+    // density: 50% = 1x, 0% = 0.01x, 100% = 2x. Notes sit where the running
+    // density integral crosses i/N, so there is always a note at 0.
+    std::vector<double> onsets (const Curve& dist, int n, double spanFraction)
+    {
+        constexpr int cells = 16384;
+        std::vector<double> cum (cells + 1, 0.0);
+        for (int c = 0; c < cells; ++c)
+        {
+            const double x = (c + 0.5) / cells * spanFraction;
+            const double w = std::max (2.0 * dist.eval (x), 0.01);
+            cum[(size_t) c + 1] = cum[(size_t) c] + w;
+        }
+        const double total = cum[cells];
+
+        std::vector<double> out ((size_t) n);
+        int c = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double target = total * i / n;
+            while (c < cells - 1 && cum[(size_t) c + 1] < target)
+                ++c;
+            const double w = cum[(size_t) c + 1] - cum[(size_t) c];
+            const double f = w > 0.0 ? (target - cum[(size_t) c]) / w : 0.0;
+            out[(size_t) i] = std::clamp ((c + f) / cells, 0.0, 1.0);
+        }
+        out[0] = 0.0;
+        return out;
+    }
+
+    int clampPitch (int p, bool useScale, int root, std::uint16_t mask)
+    {
+        if (! useScale)
+            return std::clamp (p, 0, 127);
+        while (p > 127) p = scaleStep (p, -1, root, mask);
+        while (p < 0)   p = scaleStep (p, 1, root, mask);
+        return p;
+    }
+}
+
+Pattern generate (const SplishParams& p, const ClipSpec& clip)
+{
+    Pattern out;
+    out.clip = clip;
+    const int n = std::max (clip.count, 1);
+    const double length = std::max (clip.length, 1e-9);
+    const double span = std::clamp (clip.span, 1e-9, length);
+    const double spanFraction = span / length;
+
+    const auto& curves = p.curves;
+    const bool useScale = p.scaleEnabled;
+    const int root = std::clamp (p.rootNote, 0, 127);
+    const std::uint16_t mask = useScale ? scaleMask (p.scaleIndex) : (std::uint16_t) 0;
+
+    // Arp tones: scale steps when a scale is on, semitones when not.
+    std::vector<int> tones;
+    std::vector<int> arpSeq;
+    if (p.arpEnabled)
+    {
+        const auto& ch = chord (p.chordIndex);
+        const int octave = useScale ? scaleSize (mask) : 12;
+        const int octaves = std::clamp (p.octaveSteps, 1, 4);
+        for (int o = 0; o < octaves; ++o)
+            for (int t = 0; t < ch.numTones; ++t)
+                tones.push_back ((useScale ? ch.degrees[(size_t) t] : ch.semis[(size_t) t]) + o * octave);
+        arpSeq = arpSequence (p.arpType, (int) tones.size());
+    }
+    auto toneOffset = [&] (int base, int tone)
+    {
+        return useScale ? scaleStep (base, tone, root, mask) : base + tone;
+    };
+
+    const auto t = onsets (curves[Distribution], n, spanFraction);
+    out.notes.reserve ((size_t) n * (p.arpEnabled && p.arpType == ArpType::Chord ? tones.size() : 1));
+
+    for (int i = 0; i < n; ++i)
+    {
+        const double start = t[(size_t) i] * span;
+        const double next = (i + 1 < n ? t[(size_t) i + 1] : 1.0) * span;
+        const double gap = std::max (next - start, clip.minNoteLength);
+        const double x = start / length;   // curve position across the clip
+
+        // length
+        const double pct = curveValue (NoteLength, curves[NoteLength].eval (x)) / 100.0;
+        double dur = pct <= 1.0 ? clip.minNoteLength + (gap - clip.minNoteLength) * pct : gap * pct;
+        dur = std::max (dur, clip.minNoteLength);
+
+        // pitch
+        int pitch = (int) std::lround (curveValue (Pitch, curves[Pitch].eval (x)));
+        if (useScale)
+            pitch = snapToScale (pitch, root, mask);
+
+        // scatter (in semitones, then back into the scale)
+        if (p.scatterChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, ScatterChance) < p.scatterChance)
+        {
+            const int range = (int) std::lround (std::clamp (p.scatterAmount, 0, 48) * curves[Scatter].eval (x));
+            if (range > 0)
+            {
+                const double r = rand01 (p.seed, (std::uint64_t) i, ScatterValue);
+                int offset = 0;
+                switch (p.scatterDir)
+                {
+                    case ScatterDir::Up:   offset = 1 + std::min ((int) (r * range), range - 1); break;
+                    case ScatterDir::Down: offset = -(1 + std::min ((int) (r * range), range - 1)); break;
+                    case ScatterDir::Bipolar:
+                    {
+                        const int k = std::min ((int) (r * 2 * range), 2 * range - 1);   // 0 .. 2*range-1
+                        offset = k < range ? k - range : k - range + 1;                     // -range..-1, 1..range
+                        break;
+                    }
+                }
+                pitch += offset;
+                if (useScale)
+                    pitch = snapToScale (pitch, root, mask);
+            }
+        }
+
+        const auto vel = (std::uint8_t) std::clamp ((int) std::lround (curveValue (Velocity, curves[Velocity].eval (x))), 1, 127);
+
+        // arp
+        const bool arp = ! tones.empty()
+                         && rand01 (p.seed, (std::uint64_t) i, ArpChance) < curves[ArpAmount].eval (x);
+        if (arp && p.arpType == ArpType::Chord)
+        {
+            for (int tone : tones)
+                out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (toneOffset (pitch, tone), useScale, root, mask), vel });
+            continue;
+        }
+        if (arp)
+        {
+            int idx;
+            if (p.arpType == ArpType::Random)
+                idx = std::min ((int) (rand01 (p.seed, (std::uint64_t) i, ArpRandom) * (double) tones.size()), (int) tones.size() - 1);
+            else
+                idx = arpSeq[(size_t) i % arpSeq.size()];
+            pitch = toneOffset (pitch, tones[(size_t) idx]);
+        }
+
+        out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (pitch, useScale, root, mask), vel });
+    }
+
+    // Order, then stop notes of the same pitch from overlapping (MIDI can't
+    // hold two of the same key): the earlier one ends where the next starts.
+    std::stable_sort (out.notes.begin(), out.notes.end(), [] (const NoteEvent& a, const NoteEvent& b)
+    {
+        return a.start != b.start ? a.start < b.start : a.pitch < b.pitch;
+    });
+
+    std::array<long long, 128> last;
+    last.fill (-1);
+    std::vector<NoteEvent> kept;
+    kept.reserve (out.notes.size());
+    for (const auto& e : out.notes)
+    {
+        auto& prev = last[e.pitch];
+        if (prev >= 0)
+        {
+            auto& pe = kept[(size_t) prev];
+            if (pe.start >= e.start)
+                continue;   // duplicate at the same time
+            if (pe.start + pe.length > e.start)
+                pe.length = e.start - pe.start;
+        }
+        prev = (long long) kept.size();
+        kept.push_back (e);
+    }
+    out.notes = std::move (kept);
+    return out;
+}
+
+} // namespace Splish
