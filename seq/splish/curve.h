@@ -23,11 +23,16 @@ struct CurveNode
 struct Curve
 {
     std::vector<CurveNode> nodes;
+    double smooth = 0.0;    // 0..1: rounds corners and steps (a moving average over up to 20% of the clip)
 
     static Curve line (double yStart, double yEnd);
     static Curve flat (double y) { return line (y, y); }
 
     double eval (double x) const;
+
+    // The curve as it is actually used: itself when smooth is 0, otherwise a
+    // dense polyline of the smoothed shape (smooth 0 in the copy).
+    Curve smoothed() const;
 
     // Keeps the invariants: sorted, endpoints at 0 and 1, values clamped.
     void sanitise();

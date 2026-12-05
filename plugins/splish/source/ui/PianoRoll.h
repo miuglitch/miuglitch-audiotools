@@ -38,6 +38,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;   // context hint for the hint bar
 
 private:
     juce::Rectangle<int> noteArea() const;
@@ -61,6 +62,7 @@ private:
     bool manualPitchView = false;     // the user zoomed vertically: stop auto-fitting
     double keysAnchor = 60.0;
     float panAccum = 0.0f;
+    float pitchScroll = 0.0f;
     juce::Point<float> lastDrag;
     double dragAnchor = 0.0;
 

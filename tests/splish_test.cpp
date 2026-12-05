@@ -269,7 +269,7 @@ static void testVelocity()
 {
     SplishParams p;
     p.noteCount = 256;
-    p.velocity = 90;
+    p.curves[Velocity] = Curve::flat (curveY (Velocity, 90));
     auto pat = gen (p);
     for (auto& n : pat.notes) CHECK (n.velocity == 90);
 
@@ -280,13 +280,17 @@ static void testVelocity()
     for (auto& n : pat.notes) CHECK (n.velocity >= 80 && n.velocity <= 89);
 
     p.velocityDir = ScatterDir::Up;
-    p.velocity = 125;
+    p.curves[Velocity] = Curve::flat (curveY (Velocity, 125));
     pat = gen (p);
     for (auto& n : pat.notes) CHECK (n.velocity >= 126 && n.velocity <= 127);
 
-    p.curves[Velocity] = Curve::flat (0.0);
+    // the curve is the velocity: a ramp rises across the clip
+    p.velocityChance = 0.0;
+    p.curves[Velocity] = Curve::line (curveY (Velocity, 20), curveY (Velocity, 120));
     pat = gen (p);
-    for (auto& n : pat.notes) CHECK (n.velocity == 125);
+    CHECK (pat.notes.front().velocity <= 21);
+    CHECK (pat.notes.back().velocity >= 118);
+    for (size_t i = 1; i < pat.notes.size(); ++i) CHECK (pat.notes[i].velocity >= pat.notes[i - 1].velocity);
 }
 
 static void testRangeAndFollow()
@@ -312,12 +316,14 @@ static void testOverlapAndLength()
 {
     SplishParams p;
     p.noteCount = 16;
-    p.curves[NoteLength] = Curve::flat (1.0);   // 200%: legato overlap
+    p.curves[NoteLength] = Curve::flat (1.0);   // 100% + 100% legato: overlap
+    p.legatoExtend = 1.0;
     auto pat = gen (p);
     // same pitch, so each note is cut where the next one starts
     for (size_t i = 0; i + 1 < pat.notes.size(); ++i)
         CHECK (near (pat.notes[i].start + pat.notes[i].length, pat.notes[i + 1].start));
 
+    p.legatoExtend = 0.0;
     p.curves[NoteLength] = Curve::flat (0.0);   // 1/4096 note
     pat = gen (p);
     CHECK (near (pat.notes[0].length, 1.0 / 1024.0));
@@ -336,6 +342,16 @@ static void testCurve()
     CHECK (b.eval (0.5) < 0.5);
     b.nodes[0].bend = -0.5;
     CHECK (b.eval (0.5) > 0.5);
+
+    // smoothing rounds a step off but keeps the ends
+    Curve s = c;
+    s.smooth = 0.5;
+    const Curve sm = s.smoothed();
+    CHECK (sm.smooth == 0.0);
+    CHECK (near (sm.eval (0.0), 0.0) && near (sm.eval (1.0), 1.0));
+    CHECK (sm.eval (0.5) > 0.3 && sm.eval (0.5) < 0.7);
+    CHECK (sm.eval (0.47) > 0.0 && sm.eval (0.53) < 1.0);
+    CHECK (c.smoothed() == c);
 }
 
 static void testDeterminism()

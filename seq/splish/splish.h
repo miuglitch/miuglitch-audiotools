@@ -27,11 +27,11 @@ enum class ScatterDir { Up, Down, Bipolar };
 enum CurveId
 {
     Distribution,   // relative note density over the clip, 0..100% (flat = even)
-    NoteLength,     // 0..200% of the gap to the next note
+    NoteLength,     // 0..100% of the gap to the next note (legatoExtend adds on top)
     Pitch,          // MIDI note 0..127, shifted by (root - C3)
     Scatter,        // 0..100% of the scatter amount
     ArpAmount,      // 0..100% blend from the plain note to the full arp offset
-    Velocity,       // 0..100% of the velocity scatter amount
+    Velocity,       // MIDI velocity 0..127 (scatter is added on top)
     NumCurves
 };
 
@@ -50,7 +50,7 @@ struct SplishParams
     int noteCount = 16;         // snapped to musical divisions when synced
     bool triplets = false;
     bool dotted = false;
-    int maxNotes = 10000;       // safety filter on top of noteCount
+    int maxNotes = kMaxNotes;   // safety filter on top of noteCount
 
     // Pitch
     int rootNote = 60;          // C3. Also shifts the pitch curve: root - 60 semitones
@@ -66,8 +66,11 @@ struct SplishParams
     int scatterAmount = 12;     // semitones, 0..48
     double scatterChance = 0.0; // 0..1
 
-    // Velocity: a base value scattered like pitch
-    int velocity = 100;         // 1..127
+    // Note length: extra length on top of the Note Length curve, 0..1 of the
+    // gap to the next note. Same-pitch overlaps are cut at the next note.
+    double legatoExtend = 0.0;
+
+    // Velocity: the Velocity curve, scattered like pitch
     ScatterDir velocityDir = ScatterDir::Bipolar;
     int velocityAmount = 20;    // 0..126
     double velocityChance = 0.0;

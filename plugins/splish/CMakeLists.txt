@@ -3,7 +3,7 @@
 # VST3 MIDI effects: put it on a MIDI track and set another track's
 # "MIDI From" to it, or drag the clip out of the piano roll.
 miuglitch_add_plugin(Splish
-    NAME       "Splish"
+    NAME       "SPLISH"
     CODE       Spls
     FORMATS    VST3
     MIDI_INPUT
@@ -32,11 +32,11 @@ miuglitch_add_plugin(Splish
         source/ui/MidiExport.h)
 
 # Fonts (SIL Open Font License, see assets/fonts/*-OFL.txt):
-#   Bungee (title), Barlow Semi Condensed (interface)
+#   Rubik Bubbles (title), Barlow Semi Condensed (interface)
 juce_add_binary_data(SplishAssets
     NAMESPACE SplishAssets
     SOURCES
-        assets/fonts/Bungee-Regular.ttf
+        assets/fonts/RubikBubbles-Regular.ttf
         assets/fonts/BarlowSemiCondensed-Regular.ttf
         assets/fonts/BarlowSemiCondensed-SemiBold.ttf)
 set_target_properties(SplishAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)

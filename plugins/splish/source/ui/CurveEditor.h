@@ -9,11 +9,12 @@
 //==============================================================================
 // Serum-LFO-style curve editor for one Splish curve at a time, with the other
 // curves drawn behind it at an adjustable opacity. It shares the piano roll's
-// Timeline, so zoom and grid are the same in both.
+// Timeline for zoom and scroll; its own grid divides the clip into
+// gridX x gridY cells (8 x 8 by default) and nodes snap to it when Snap is on.
 //
 //   drag empty space        box-select nodes (Ctrl/Cmd adds to the selection)
 //   click / Ctrl-click      select a node / toggle it in the selection
-//   drag a node             move it, or the whole selection
+//   drag a node             move it, or the whole selection (Alt: snap the other way)
 //   drag a segment handle   bend the segment
 //   shift + drag            draw steps on the grid
 //   alt + drag              draw lines through grid points
@@ -21,7 +22,8 @@
 //   right-click, Delete     delete the node / the selection
 //   Ctrl+Z / Ctrl+Shift+Z   undo / redo (also buttons in the editor)
 //==============================================================================
-class CurveEditor : public juce::Component
+class CurveEditor : public juce::Component,
+                    public juce::TooltipClient
 {
 public:
     explicit CurveEditor (Timeline&);
@@ -31,7 +33,11 @@ public:
     void setActive (Splish::CurveId);
     Splish::CurveId getActive() const { return active; }
     void setOverlayOpacity (float);
-    // Notes to show behind the velocity curve (lower 60% of the panel).
+    void setGrid (int divisionsX, int divisionsY, bool snapOn);
+
+    // Smoothing of the active curve, 0..1 (one undo step per gesture)
+    void setActiveSmooth (double);
+    // Notes to show behind the velocity curve (same scale as the velocity curve).
     void setPattern (std::shared_ptr<const Splish::Pattern> p) { pattern = std::move (p); repaint(); }
 
     const Splish::Curve& activeCurve() const { return curves[(size_t) active]; }
@@ -65,13 +71,16 @@ public:
 
     std::function<void()> onHistoryChanged;
 
+    juce::String getTooltip() override;   // context hint for the hint bar
+
 private:
     juce::Rectangle<float> plotArea() const;
     float xToScreen (double x) const;
     double screenToX (float sx) const;
     float yToScreen (double y) const;
     double screenToY (float sy) const;
-    double snapY (double y) const;
+    double snapY (double y, bool toGrid) const;
+    double snapX (double x) const;
     double gridStepX() const;
 
     int hitNode (juce::Point<float>) const;
@@ -92,6 +101,8 @@ private:
     std::array<Splish::Curve, Splish::NumCurves> curves;
     Splish::CurveId active = Splish::Distribution;
     float overlayOpacity = 0.35f;
+    int gridX = 8, gridY = 8;
+    bool snap = true;
 
     int selected = -1;
     std::vector<bool> selection;        // parallel to activeCurve().nodes

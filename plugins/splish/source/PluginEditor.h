@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -29,6 +30,10 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // Every mouse event in the window passes here too (click-away, double-click defaults)
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
 private:
     void timerCallback() override;
     void refreshFromPattern();
@@ -39,8 +44,8 @@ private:
     void switchLengthMode (bool toTime);
     void updateHistoryButtons();
     void setupCountField (ValueField&);
-    void refreshPresetList();
     void savePreset();
+    void updateHint();
     void loadPresetFromFile();
 
     juce::TextButton& makeToggle (const juce::String& buttonText, juce::Colour accent);
@@ -57,11 +62,12 @@ private:
     CurveEditor curveEditor { timeline };
 
     // fields
-    ValueField syncLength { "Length" }, timeLength { "Length" }, noteCount { "Notes" }, maxNotes { "Max notes" };
+    ValueField syncLength { "Length" }, timeLength { "Length" }, noteCount { "Notes" };
     ValueField root { "Root" }, octaves { "Octaves" }, seed { "Seed" };
     ValueField scatterAmount { "Scatter amount" }, scatterChance { "Scatter chance" };
-    ValueField velBase { "Velocity" }, velAmount { "Vel. scatter" }, velChance { "Vel. scatter chance" };
+    ValueField legato { "Legato extend" }, velAmount { "Vel. scatter" }, velChance { "Vel. scatter chance" };
     ValueField overlay { "Overlay" }, nodePos { "Node position" }, nodeValue { "Node value" };
+    ValueField gridX { "Grid X" }, gridY { "Grid Y" }, smooth { "Smooth" };
 
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
     juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {};
@@ -71,14 +77,17 @@ private:
     // key follow
     juce::TextButton *kfOff {}, *kfDia {}, *kfChr {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};
     // piano roll overlays
-    OverlayBox rangeBox, countBox;
-    ValueField noteMin { "Lowest" }, noteMax { "Highest" }, countOverlay { "Number of notes" };
+    OverlayBox rangeBox;
+    ValueField noteMin { "Lowest" }, noteMax { "Highest" };
     // presets
-    juce::ComboBox presetBox;
+    PresetPicker presetPicker;
     juce::TextButton *saveBtn {}, *loadBtn {};
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TextButton *velUp {}, *velDown {}, *velBi {};
-    juce::TextButton *synthBtn {}, *undoBtn {}, *redoBtn {}, *resetBtn {}, *deleteBtn {};
+    juce::TextButton *synthBtn {}, *resetBtn {}, *snapBtn {};
+    ArrowButton undoBtn { false, "Undo curve edit (Ctrl+Z)" }, redoBtn { true, "Redo curve edit (Ctrl+Shift+Z)" };
+    HintBar hintBar;
+    std::map<juce::Button*, juce::String> buttonParams;   // for double-click defaults
     DragButton dragMidi;
     std::array<juce::TextButton*, Splish::NumCurves> tabs {};
 
@@ -91,8 +100,7 @@ private:
 
     std::shared_ptr<const Splish::Pattern> pattern;
     int seenVersion = -1;
-    juce::Rectangle<int> controlsPanel, curvePanel, topBar, logoArea, titleArea;
-    juce::TooltipWindow tooltips { this, 600 };
+    juce::Rectangle<int> controlsPanel, curvePanel, topBar, logoArea, titleArea, hintStrip;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplishAudioProcessorEditor)
 };

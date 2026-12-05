@@ -11,6 +11,12 @@ namespace
     const juce::Identifier kNodesAttr ("nodes");
     const juce::Identifier kOverlayProp ("overlayOpacity");
     const juce::Identifier kGridProp ("grid");
+    const juce::Identifier kCurveGridXProp ("curveGridX");
+    const juce::Identifier kCurveGridYProp ("curveGridY");
+    const juce::Identifier kCurveSnapProp ("curveSnap");
+    const juce::Identifier kSmoothAttr ("smooth");
+    const juce::Identifier kVersionProp ("stateVersion");
+    constexpr int kStateVersion = 2;   // 2: note length curve 0..100%, velocity curve = velocity
 
     juce::String curveToString (const Curve& c)
     {
@@ -77,7 +83,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     integer (SplishID::NoteCount, "Notes", 1, kMaxNotes, d.noteCount);
     toggle (SplishID::Triplets, "Triplets", d.triplets);
     toggle (SplishID::Dotted, "Dotted", d.dotted);
-    integer (SplishID::MaxNotes, "Max Notes", 1, kMaxNotes, d.maxNotes);
 
     integer (SplishID::Root, "Root", 0, 127, d.rootNote);
     toggle (SplishID::ScaleOn, "Scale On", d.scaleEnabled);
@@ -90,7 +95,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
                                                               (float) d.scatterChance * 100.0f,
                                                               juce::AudioParameterFloatAttributes().withLabel ("%")));
 
-    integer (SplishID::Velocity, "Velocity", 1, 127, d.velocity);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::Legato, 1 }, "Legato Extend",
+                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+                                                              (float) d.legatoExtend * 100.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("%")));
     choice (SplishID::VelocityDir, "Velocity Scatter Direction", { "Up", "Down", "Bipolar" }, (int) d.velocityDir);
     integer (SplishID::VelocityAmount, "Velocity Scatter Amount", 0, 126, d.velocityAmount);
     p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::VelocityChance, 1 }, "Velocity Scatter Chance",
@@ -129,16 +137,18 @@ SplishAudioProcessor::SplishAudioProcessor()
     };
     raw = { get (SplishID::LengthMode), get (SplishID::SyncLength), get (SplishID::TimeLength),
             get (SplishID::NoteCount), get (SplishID::Triplets), get (SplishID::Dotted),
-            get (SplishID::MaxNotes), get (SplishID::Root), get (SplishID::ScaleOn),
+            get (SplishID::Root), get (SplishID::ScaleOn),
             get (SplishID::Scale), get (SplishID::ScatterDir), get (SplishID::ScatterAmount),
             get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
             get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed),
-            get (SplishID::Velocity), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
+            get (SplishID::Legato), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
             get (SplishID::VelocityChance), get (SplishID::SynthOn),
             get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
             get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity) };
 
     noteEnd.fill (-1);
+    if (defaultPresetFile().existsAsFile())
+        loadPreset (defaultPresetFile());
     startThread (juce::Thread::Priority::low);
 }
 
@@ -163,7 +173,6 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.noteCount       = (int) raw.noteCount->load();
     p.triplets        = raw.triplets->load() > 0.5f;
     p.dotted          = raw.dotted->load() > 0.5f;
-    p.maxNotes        = (int) raw.maxNotes->load();
     p.rootNote        = (int) raw.root->load();
     p.scaleEnabled    = raw.scaleOn->load() > 0.5f;
     p.scaleIndex      = (int) raw.scale->load();
@@ -175,7 +184,7 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.octaveSteps     = (int) raw.octaves->load();
     p.arpType         = (ArpType) (int) raw.arpType->load();
     p.seed            = (std::uint32_t) raw.seed->load();
-    p.velocity        = (int) raw.velocity->load();
+    p.legatoExtend    = raw.legato->load() / 100.0;
     p.velocityDir     = (ScatterDir) (int) raw.velocityDir->load();
     p.velocityAmount  = (int) raw.velocityAmount->load();
     p.velocityChance  = raw.velocityChance->load() / 100.0;
@@ -261,6 +270,31 @@ bool SplishAudioProcessor::loadPreset (const juce::File& file)
     copyXmlToBinary (*xml, mb);
     setStateInformation (mb.getData(), (int) mb.getSize());
     return true;
+}
+
+juce::File SplishAudioProcessor::defaultPresetFile()
+{
+    return presetFolder().getParentDirectory().getChildFile ("Default.splish");
+}
+
+int SplishAudioProcessor::getCurveGrid (bool vertical) const
+{
+    return juce::jlimit (1, 64, (int) apvts.state.getProperty (vertical ? kCurveGridYProp : kCurveGridXProp, 8));
+}
+
+void SplishAudioProcessor::setCurveGrid (bool vertical, int divisions)
+{
+    apvts.state.setProperty (vertical ? kCurveGridYProp : kCurveGridXProp, juce::jlimit (1, 64, divisions), nullptr);
+}
+
+bool SplishAudioProcessor::getCurveSnap() const
+{
+    return (bool) apvts.state.getProperty (kCurveSnapProp, true);
+}
+
+void SplishAudioProcessor::setCurveSnap (bool on)
+{
+    apvts.state.setProperty (kCurveSnapProp, on, nullptr);
 }
 
 int SplishAudioProcessor::getGridChoice() const
@@ -607,10 +641,12 @@ void SplishAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
             juce::ValueTree c (kCurveTag);
             c.setProperty (kIdAttr, i, nullptr);
             c.setProperty (kNodesAttr, curveToString (curves[(size_t) i]), nullptr);
+            c.setProperty (kSmoothAttr, curves[(size_t) i].smooth, nullptr);
             cs.appendChild (c, nullptr);
         }
     }
     state.appendChild (cs, nullptr);
+    state.setProperty (kVersionProp, kStateVersion, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -630,7 +666,18 @@ void SplishAudioProcessor::setStateInformation (const void* data, int size)
         {
             const int id = c.getProperty (kIdAttr, -1);
             if (id >= 0 && id < NumCurves)
-                curves[(size_t) id] = curveFromString (c.getProperty (kNodesAttr).toString(), curves[(size_t) id]);
+            {
+                auto& curve = curves[(size_t) id];
+                curve = curveFromString (c.getProperty (kNodesAttr).toString(), curve);
+                curve.smooth = juce::jlimit (0.0, 1.0, (double) c.getProperty (kSmoothAttr, 0.0));
+            }
+        }
+        // older states: note length was 0..200% and the velocity curve scaled the scatter
+        if ((int) state.getProperty (kVersionProp, 1) < 2)
+        {
+            for (auto& n : curves[(size_t) NoteLength].nodes)
+                n.y = juce::jmin (1.0, n.y * 2.0);
+            curves[(size_t) Velocity] = SplishParams::defaultCurves()[(size_t) Velocity];
         }
     }
     state.removeChild (cs, nullptr);

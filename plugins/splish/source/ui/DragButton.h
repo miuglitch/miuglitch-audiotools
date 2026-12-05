@@ -16,7 +16,7 @@ public:
     {
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         setRepaintsOnMouseActivity (true);
-        setTooltip ("Drag onto a MIDI track to drop the clip");
+        setTooltip ("Drag onto a MIDI track to get the clip");
     }
 
     void paint (juce::Graphics& g) override

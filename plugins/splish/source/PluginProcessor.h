@@ -20,14 +20,13 @@ namespace SplishID
     inline const juce::String NoteCount     = "note_count";
     inline const juce::String Triplets      = "triplets";
     inline const juce::String Dotted        = "dotted";
-    inline const juce::String MaxNotes      = "max_notes";
     inline const juce::String Root          = "root";
     inline const juce::String ScaleOn       = "scale_on";
     inline const juce::String Scale         = "scale";
     inline const juce::String ScatterDir    = "scatter_dir";
     inline const juce::String ScatterAmount = "scatter_amount";
     inline const juce::String ScatterChance = "scatter_chance";
-    inline const juce::String Velocity      = "velocity";
+    inline const juce::String Legato        = "legato";
     inline const juce::String VelocityDir   = "velocity_dir";
     inline const juce::String VelocityAmount = "velocity_amount";
     inline const juce::String VelocityChance = "velocity_chance";
@@ -65,7 +64,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    const juce::String getName() const override { return "Splish"; }
+    const juce::String getName() const override { return "SPLISH"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
@@ -104,6 +103,17 @@ public:
     int getGridChoice() const;
     void setGridChoice (int);
 
+    // Curve editor grid (divisions across / up) and snap. UI state, saved with the session.
+    int getCurveGrid (bool vertical) const;
+    void setCurveGrid (bool vertical, int divisions);
+    bool getCurveSnap() const;
+    void setCurveSnap (bool);
+
+    // "Set current as default": stored outside the preset list and loaded
+    // whenever a new instance is created.
+    static juce::File defaultPresetFile();
+    bool saveAsDefault() { return savePreset (defaultPresetFile()); }
+
 private:
     void parameterChanged (const juce::String&, float) override { markDirty(); }
     void markDirty() { ++paramsVersion; notify(); }
@@ -126,11 +136,11 @@ private:
     {
         std::atomic<float>* lengthMode; std::atomic<float>* syncLength; std::atomic<float>* timeLength;
         std::atomic<float>* noteCount; std::atomic<float>* triplets; std::atomic<float>* dotted;
-        std::atomic<float>* maxNotes; std::atomic<float>* root; std::atomic<float>* scaleOn;
+        std::atomic<float>* root; std::atomic<float>* scaleOn;
         std::atomic<float>* scale; std::atomic<float>* scatterDir; std::atomic<float>* scatterAmount;
         std::atomic<float>* scatterChance; std::atomic<float>* arpOn; std::atomic<float>* chord;
         std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
-        std::atomic<float>* velocity; std::atomic<float>* velocityDir; std::atomic<float>* velocityAmount;
+        std::atomic<float>* legato; std::atomic<float>* velocityDir; std::atomic<float>* velocityAmount;
         std::atomic<float>* velocityChance; std::atomic<float>* synthOn;
         std::atomic<float>* noteMin; std::atomic<float>* noteMax; std::atomic<float>* keyFollow;
         std::atomic<float>* retrigger; std::atomic<float>* hold; std::atomic<float>* keyVelocity;

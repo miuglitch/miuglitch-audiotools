@@ -99,6 +99,34 @@ void CurveEditor::setOverlayOpacity (float o)
     repaint();
 }
 
+void CurveEditor::setGrid (int dx, int dy, bool snapOn)
+{
+    gridX = juce::jlimit (1, 64, dx);
+    gridY = juce::jlimit (1, 64, dy);
+    snap = snapOn;
+    repaint();
+}
+
+void CurveEditor::setActiveSmooth (double v)
+{
+    auto& c = curves[(size_t) active];
+    v = juce::jlimit (0.0, 1.0, v);
+    if (c.smooth == v)
+        return;
+    c.smooth = v;
+    commit();
+}
+
+juce::String CurveEditor::getTooltip()
+{
+    const auto p = getMouseXYRelative().toFloat();
+    if (hitNode (p) >= 0)
+        return "Drag to move (Alt: toggle snap). Double-click or Delete removes it. Ctrl-click adds to the selection";
+    if (hitHandle (p) >= 0)
+        return "Drag up or down to bend the segment";
+    return "Double-click to add a node. Drag to select. Shift-drag draws steps, Alt-drag draws lines. Ctrl+wheel zooms";
+}
+
 void CurveEditor::select (int i)
 {
     selection.assign (activeCurve().nodes.size(), false);
@@ -142,8 +170,15 @@ double CurveEditor::screenToY (float sy) const
     return juce::jlimit (0.0, 1.0, (double) (a.getBottom() - sy) / a.getHeight());
 }
 
-double CurveEditor::snapY (double y) const
+double CurveEditor::snapX (double x) const
 {
+    return std::round (x * gridX) / gridX;
+}
+
+double CurveEditor::snapY (double y, bool toGrid) const
+{
+    if (toGrid && active != Splish::Pitch)
+        y = std::round (y * gridY) / gridY;
     if (active == Splish::Pitch)
         return Splish::curveY (Splish::Pitch, std::round (Splish::curveValue (Splish::Pitch, y)));
     if (active == Splish::Velocity)
@@ -153,7 +188,7 @@ double CurveEditor::snapY (double y) const
 
 double CurveEditor::gridStepX() const
 {
-    return timeline.grid (plotArea().getWidth(), 12.0f).minor / timeline.length;
+    return 1.0 / gridX;
 }
 
 juce::Point<float> CurveEditor::handlePos (int seg) const
@@ -194,9 +229,10 @@ int CurveEditor::hitHandle (juce::Point<float> p) const
 }
 
 //==============================================================================
-void CurveEditor::paintCurve (juce::Graphics& g, const Curve& c, juce::Colour col, float alpha, bool fill)
+void CurveEditor::paintCurve (juce::Graphics& g, const Curve& raw, juce::Colour col, float alpha, bool fill)
 {
     const auto a = plotArea();
+    const Curve c = raw.smoothed();
     juce::Path p;
     const int x0 = (int) a.getX(), x1 = (int) a.getRight();
     for (int x = x0; x <= x1; ++x)
@@ -225,7 +261,7 @@ void CurveEditor::paint (juce::Graphics& g)
     g.fillAll (bg);
     const auto a = plotArea();
 
-    // horizontal guides
+    // grid: gridX x gridY cells over the clip (pitch keeps octave lines)
     g.setColour (gridMinor);
     if (active == Splish::Pitch)
     {
@@ -233,32 +269,29 @@ void CurveEditor::paint (juce::Graphics& g)
             g.drawHorizontalLine ((int) yToScreen (Splish::curveY (Splish::Pitch, p)), a.getX(), a.getRight());
     }
     else
-        for (int i = 1; i < 4; ++i)
-            g.drawHorizontalLine ((int) yToScreen (i / 4.0), a.getX(), a.getRight());
+        for (int i = 1; i < gridY; ++i)
+            g.drawHorizontalLine ((int) yToScreen ((double) i / gridY), a.getX(), a.getRight());
+    for (int i = 1; i < gridX; ++i)
+    {
+        const float x = xToScreen ((double) i / gridX);
+        if (x >= a.getX() && x <= a.getRight())
+            g.drawVerticalLine ((int) std::round (x), a.getY(), a.getBottom());
+    }
     if (active == Splish::Distribution)
     {
         g.setColour (gridMajor);
         g.drawHorizontalLine ((int) yToScreen (0.5), a.getX(), a.getRight());   // even
     }
-    if (active == Splish::NoteLength)
     {
+        // clip start / end
         g.setColour (gridMajor);
-        g.drawHorizontalLine ((int) yToScreen (0.5), a.getX(), a.getRight());   // 100%: back to back
+        for (double x : { 0.0, 1.0 })
+        {
+            const float sx = xToScreen (x);
+            if (sx >= a.getX() && sx <= a.getRight())
+                g.drawVerticalLine ((int) std::round (sx), a.getY(), a.getBottom());
+        }
     }
-
-    // vertical grid, same as the piano roll
-    const auto grid = timeline.grid (a.getWidth());
-    auto drawGrid = [&] (double step, juce::Colour c)
-    {
-        if (step / (timeline.viewEnd - timeline.viewStart) * a.getWidth() < 3.0)
-            return;
-        g.setColour (c);
-        const double first = std::ceil (timeline.viewStart / step - 1e-9) * step;
-        for (double u = first; u <= timeline.viewEnd + 1e-9; u += step)
-            g.drawVerticalLine ((int) std::round (a.getX() + timeline.toX (u, a.getWidth())), a.getY(), a.getBottom());
-    };
-    drawGrid (grid.minor, gridMinor);
-    drawGrid (grid.major, gridMajor);
 
     if (active == Splish::Velocity)
         paintVelocities (g);
@@ -336,7 +369,7 @@ void CurveEditor::paintVelocities (juce::Graphics& g)
     if (pattern == nullptr || pattern->notes.empty())
         return;
     const auto a = plotArea();
-    const float maxH = a.getHeight() * 0.6f;
+    const float maxH = a.getHeight();   // same scale as the velocity curve
     const int cols = juce::jmax (1, (int) a.getWidth());
     std::vector<std::uint8_t> colMax ((size_t) cols, 0);
     const double toX = 1.0 / pattern->clip.length;
@@ -438,7 +471,7 @@ void CurveEditor::mouseDown (const juce::MouseEvent& e)
         drawSteps = e.mods.isShiftDown();
         lastDrawX = -1.0;
         beginGesture();
-        drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y)), drawSteps);
+        drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y), snap), drawSteps);
         return;
     }
 
@@ -460,6 +493,7 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
             const double dx = (e.position.x - dragStart.x) / a.getWidth() * (timeline.viewEnd - timeline.viewStart) / timeline.length;
             const double dy = (dragStart.y - e.position.y) / a.getHeight();
             const size_t n = moveOrigin.size();
+            const bool snapping = snap != e.mods.isAltDown();
 
             std::vector<std::pair<CurveNode, bool>> moved;
             moved.reserve (n);
@@ -469,12 +503,12 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
                 const bool s = moveOriginSel[i];
                 if (s)
                 {
-                    node.y = snapY (juce::jlimit (0.0, 1.0, node.y + dy));
+                    node.y = snapY (juce::jlimit (0.0, 1.0, node.y + dy), snapping);
                     if (i != 0 && i + 1 != n)
                     {
                         double x = node.x + dx;
-                        if (e.mods.isShiftDown())
-                            x = std::round (x / gridStepX()) * gridStepX();
+                        if (snapping)
+                            x = snapX (x);
                         node.x = juce::jlimit (1e-9, 1.0 - 1e-9, x);
                     }
                 }
@@ -511,7 +545,7 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
             break;
         }
         case Drag::Draw:
-            drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y)), drawSteps);
+            drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y), snap), drawSteps);
             break;
         case Drag::Marquee:
         {
@@ -564,8 +598,8 @@ void CurveEditor::mouseDoubleClick (const juce::MouseEvent& e)
     }
     else if (node < 0)
     {
-        const double x = screenToX (e.position.x);
-        const CurveNode nn { x, snapY (screenToY (e.position.y)), 0.0 };
+        const double x = snap ? juce::jlimit (1e-9, 1.0 - 1e-9, snapX (screenToX (e.position.x))) : screenToX (e.position.x);
+        const CurveNode nn { x, snapY (screenToY (e.position.y), snap), 0.0 };
         auto it = std::upper_bound (n.begin(), n.end(), x, [] (double v, const CurveNode& k) { return v < k.x; });
         if (it == n.end()) --it;
         const int idx = (int) std::distance (n.begin(), n.insert (it, nn));
@@ -608,10 +642,12 @@ void CurveEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
     // same zoom / scroll as the piano roll
     const auto a = plotArea();
     const float dy = w.isReversed ? -w.deltaY : w.deltaY;
+    const float dx = w.isReversed ? -w.deltaX : w.deltaX;
     if (e.mods.isCommandDown() || e.mods.isCtrlDown())
         timeline.zoomAround (timeline.toU (e.position.x - a.getX(), a.getWidth()), std::exp (-dy * 1.5));
     else
-        timeline.scrollBy (-dy * (timeline.viewEnd - timeline.viewStart) * 0.5);
+        // trackpad: sideways swipes scroll; a mouse wheel scrolls with either axis
+        timeline.scrollBy (-(w.isSmooth ? dx : (dx != 0.0f ? dx : dy)) * (timeline.viewEnd - timeline.viewStart) * 0.5);
 }
 
 //==============================================================================
@@ -633,7 +669,7 @@ void CurveEditor::drawAt (double x, double y, bool steps)
     {
         const double cellX = steps ? (k + 0.5) * step : k * step;
         const double t = (k1 == k0) ? 1.0 : juce::jlimit (0.0, 1.0, (cellX - fromX) / (x - fromX));
-        const double v = snapY (fromY + (y - fromY) * t);
+        const double v = snapY (fromY + (y - fromY) * t, snap);
         if (steps)
         {
             const double a = juce::jlimit (0.0, 1.0, k * step);

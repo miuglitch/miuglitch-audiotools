@@ -5,7 +5,10 @@
 
 //==============================================================================
 // A number field that is set three ways: drag up/down, mouse wheel, or click
-// to type. Shift while dragging or scrolling is fine adjustment.
+// to type. Shift while dragging or scrolling is fine adjustment. Double-click
+// returns to the default. While typing, the field can still be dragged.
+// Fields with `options` (musical values) also show a list to pick from when
+// clicked; typing still works and jumps the list to the first match.
 //
 // Value stepping is configurable:
 //   - Linear:  the full range over `linearPixels` of drag
@@ -17,6 +20,7 @@ class ValueField : public juce::Component,
 {
 public:
     enum class Mode { Linear, Log };
+    struct Option { double value; juce::String text; };
 
     ValueField (juce::String label = {});
     ~ValueField() override;
@@ -29,6 +33,7 @@ public:
     void setBackgroundAlpha (float a) { bgAlpha = a; repaint(); }
 
     void setValue (double v);   // no callback
+    void setDefault (double v) { defaultValue = v; hasDefault = true; }
     double getValue() const { return value; }
 
     std::function<juce::String (double)> toText;
@@ -36,11 +41,19 @@ public:
     std::function<double (double value, int steps)> stepper;
     std::function<void (double)> onChange;
     std::function<void()> onGestureBegin, onGestureEnd;
+    std::function<std::vector<Option>()> options;
+
+    bool isEditing() const { return editor != nullptr; }
+    void closeEditor (bool commit);
+
+    // Closes every open field editor / option list that `clicked` is not part of.
+    static void dismissAllFor (juce::Component* clicked);
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
     void focusGained (FocusChangeType) override { repaint(); }
@@ -52,6 +65,9 @@ private:
     double clampValue (double v) const;
     void userSet (double v);
     void commitEditor();
+    void showOptions();
+    void pick (double v);
+    class OptionList;
 
     juce::String label;
     juce::Colour accent;
@@ -65,6 +81,10 @@ private:
     bool dragging = false;
     float wheelAccum = 0.0f;
     std::unique_ptr<juce::TextEditor> editor;
+    std::unique_ptr<OptionList> optionList;
+    juce::String editorStartText;
+    double defaultValue = 0.0;
+    bool hasDefault = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ValueField)
 };

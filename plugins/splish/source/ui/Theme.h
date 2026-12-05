@@ -39,7 +39,7 @@ namespace SplishTheme
     }
 
     // Interface: Barlow Semi Condensed (readable at small sizes, compact).
-    // Title: Bungee. Both embedded, SIL Open Font License.
+    // Title: Rubik Bubbles. Both embedded, SIL Open Font License.
     juce::Typeface::Ptr uiTypeface (bool bold);
     juce::Typeface::Ptr titleTypeface();
 
@@ -103,7 +103,7 @@ namespace SplishTheme
         void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
         {
             auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-            g.setColour (panelHi);
+            g.setColour (panelHi.withMultipliedAlpha (box.findColour (juce::ComboBox::backgroundColourId).getFloatAlpha()));
             g.fillRoundedRectangle (r, 3.0f);
             g.setColour (box.hasKeyboardFocus (false) ? orange : line);
             g.drawRoundedRectangle (r, 3.0f, 1.0f);

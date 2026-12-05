@@ -14,8 +14,8 @@ namespace SplishTheme
 
     juce::Typeface::Ptr titleTypeface()
     {
-        static auto t = juce::Typeface::createSystemTypefaceFor (SplishAssets::BungeeRegular_ttf,
-                                                                 SplishAssets::BungeeRegular_ttfSize);
+        static auto t = juce::Typeface::createSystemTypefaceFor (SplishAssets::RubikBubblesRegular_ttf,
+                                                                 SplishAssets::RubikBubblesRegular_ttfSize);
         return t;
     }
 }

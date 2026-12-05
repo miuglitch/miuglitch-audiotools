@@ -14,8 +14,8 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 
 ## Controls
 - **Length**: Sync (1/64 note to 128 bars) or Time (ms / s).
-- **Notes**: synced counts snap to musical divisions (T / D add triplet and
-  dotted counts). Free counts go up to 500,000. **Max notes** caps everything.
+- **Notes**: synced counts snap to musical divisions (TRIP / DOTS add triplet and
+  dotted counts). Free counts go up to 500,000.
 - **Key**: root (C3 = MIDI 60) and Ableton's scale list. With the scale on,
   pitch, scatter and arp all stay in the scale. Moving the root also shifts
   the pitch curve (root − C3 semitones).
@@ -26,8 +26,10 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   Thue-Morse, Gray Code, Collatz, Logistic Chaos, Prime Skip). The orange
   frame sketches the selected pattern. The Arp Amount curve blends each note from its
   plain pitch (0%) to its full arp offset (100%).
-- **Velocity** (velocity tab): a base velocity scattered like pitch, with
-  up / down / bipolar, amount and chance.
+- **Velocity** (velocity tab): the Velocity curve is the velocity (default 100),
+  scattered like pitch, with up / down / bipolar, amount and chance.
+- **Legato extend** (note length tab): adds 0–100% of the gap to the next note
+  on top of the Note Length curve. Same-pitch overlaps are cut at the next note.
 - **Seed / New seed**: the clip is baked; scatter and random arp only change when you roll a new seed.
 - **MIDI in** (key follow): Off, Diatonic (an incoming key moves the pattern by
   scale steps from the root, staying in the scale), Chromatic (semitones).
@@ -38,10 +40,16 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   pattern's velocities by the incoming velocity.
 - **Note range** (bottom-left of the piano roll): every note is folded by
   octaves into Lowest..Highest (default C0..C7), including key-follow output.
-- **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets.
+- **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets. The
+  preset list has "Set current as default" pinned at the bottom; that is saved
+  as Documents/MIUGLITCH/Splish/Default.splish and loaded by new instances.
 
 Every field: drag up/down, mouse wheel, click to type, or focus it and type /
-use the arrow keys. Shift = fine. Switching Sync/Time keeps the clip length
+use the arrow keys. Shift = fine. Double-click = default (toggles too). A field
+being typed in can still be dragged. Musical fields (length, notes, root,
+lowest / highest) show a list when clicked; typing jumps the list to a match.
+Clicking anywhere else closes a field. The hint bar (lower right) explains
+whatever is under the mouse. Switching Sync/Time keeps the clip length
 (converted at the host tempo, snapped to the nearest synced length).
 
 With a scale on, the piano roll only shows the notes of the scale.
@@ -50,22 +58,26 @@ With a scale on, the piano roll only shows the notes of the scale.
 | Curve | Range | Default |
 |---|---|---|
 | Distribution | relative note density 0–100% (any flat line is even) | 100% → 100% |
-| Note Length | 0% = 1/4096 note, 100% = back to back, 200% = overlap | 100% → 98% |
+| Note Length | 0% = 1/4096 note, 100% = back to back (Legato extend adds on top) | 100% → 98% |
 | Pitch | a note per node | C3 → C3 |
 | Scatter | share of the scatter amount | 100% → 100% |
 | Arp Amount | blend toward the arp | 100% → 100% |
-| Velocity | share of the velocity scatter amount | 100% → 100% |
+| Velocity | MIDI velocity 0–127 | 100 → 100 |
 
 Drag empty space to box-select (Ctrl adds), drag a node to move it or the
 whole selection, Delete / right-click deletes, Ctrl+A selects all. Drag the
 small circle on a segment to bend it. Shift-drag draws steps on the grid,
 Alt-drag draws lines through grid points. Double-click adds or deletes a node.
-Undo / Redo (Ctrl+Z / Ctrl+Shift+Z) and Reset (this curve to default) are
-above the editor. The editor shares the piano roll's zoom and grid;
-the grid menu picks Auto (adapts to zoom) or a fixed division, including triplets.
+Undo / Redo (Ctrl+Z / Ctrl+Shift+Z) are the arrows in the top bar; Reset (this
+curve to default) is above the editor. Grid X / Grid Y (default 8 x 8) set the
+curve grid; SNAP (default on) snaps nodes to it, Alt while dragging a node
+does the opposite. SMOOTH (per curve) rounds off corners and steps, like a
+Serum LFO's smooth. The editor shares the piano roll's zoom; the piano roll's
+grid menu (its top-left corner) picks Auto or a fixed division, including triplets.
 
 Piano roll: drag the ruler up/down to zoom, left/right to scroll, double-click
-the ruler to fit. Ctrl + wheel zooms, wheel scrolls. Drag up/down on the keys
+the ruler to fit. Ctrl + wheel zooms, wheel scrolls. On a trackpad, sideways swipes scroll time
+and up/down swipes scroll pitch. Drag up/down on the keys
 to zoom vertically, wheel over the keys scrolls pitch, double-click the keys
 to fit. Middle-mouse drag pans (piano roll and curve editor). The velocity tab
-shows the notes' velocities in the lower 60% of the editor.
+shows the notes' velocities on the same scale as the curve.

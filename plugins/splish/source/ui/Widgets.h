@@ -40,7 +40,8 @@ public:
 // left to right, the way the pattern walks through them. Not interactive.
 #include "seq/splish/splish.h"
 
-class ArpPreview : public juce::Component
+class ArpPreview : public juce::Component,
+                   public juce::SettableTooltipClient
 {
 public:
     void setPattern (Splish::ArpType t, int tones, bool enabled)
@@ -104,4 +105,208 @@ private:
     Splish::ArpType type = Splish::ArpType::Up;
     int numTones = 3;
     bool on = false;
+};
+
+//==============================================================================
+// Undo / redo icon: a curved arrow, mirrored for redo.
+class ArrowButton : public juce::Button
+{
+public:
+    ArrowButton (bool isRedo, const juce::String& hint) : juce::Button (isRedo ? "Redo" : "Undo"), redo (isRedo)
+    {
+        setTooltip (hint);
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace SplishTheme;
+        auto r = getLocalBounds().toFloat().reduced (4.0f);
+        const float s = juce::jmin (r.getWidth(), r.getHeight());
+        r = r.withSizeKeepingCentre (s, s);
+        const auto c = ! isEnabled() ? textDim.withAlpha (0.35f)
+                                     : (down ? orange.darker (0.3f) : (over ? orange.brighter (0.25f) : SplishTheme::text));
+
+        // arc from the right, over the top, ending in an arrow head on the left
+        juce::Path arc;
+        const auto centre = r.getCentre().translated (0.0f, s * 0.12f);
+        const float rad = s * 0.34f;
+        arc.addCentredArc (centre.x, centre.y, rad, rad, 0.0f,
+                           juce::MathConstants<float>::pi * 0.55f, -juce::MathConstants<float>::pi * 0.5f, true);
+        const auto tip = juce::Point<float> (centre.x - rad, centre.y);
+        juce::Path head;
+        head.addTriangle (tip.translated (-s * 0.17f, -s * 0.02f), tip.translated (s * 0.17f, -s * 0.02f), tip.translated (0.0f, s * 0.2f));
+
+        if (redo)
+        {
+            const auto flip = juce::AffineTransform::scale (-1.0f, 1.0f, r.getCentreX(), r.getCentreY());
+            arc.applyTransform (flip);
+            head.applyTransform (flip);
+        }
+        g.setColour (c);
+        g.strokePath (arc, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillPath (head);
+    }
+
+private:
+    bool redo;
+};
+
+//==============================================================================
+// Hint bar: one line of help for whatever is under the mouse.
+class HintBar : public juce::Component
+{
+public:
+    void setHint (const juce::String& h)
+    {
+        if (h != hint) { hint = h; repaint(); }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace SplishTheme;
+        if (hint.isEmpty()) return;
+        g.setColour (textDim);
+        g.setFont (font (13.0f, false));
+        g.drawFittedText (hint, getLocalBounds().reduced (4, 0), juce::Justification::centredRight, 1);
+    }
+
+private:
+    juce::String hint;
+};
+
+//==============================================================================
+// Preset picker: a button showing the preset name. Clicking it opens a list
+// that scrolls, with "Set current as default" pinned below it.
+class PresetPicker : public juce::Component,
+                     public juce::SettableTooltipClient
+{
+public:
+    PresetPicker() { setTooltip ("Pick a preset. \"Set current as default\" is what new instances start with"); }
+
+    std::function<juce::StringArray()> getNames;
+    std::function<void (const juce::String&)> onPick;
+    std::function<void()> onSetDefault;
+
+    void setText (const juce::String& t) { name = t; repaint(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace SplishTheme;
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (isMouseOver() ? panelHi.brighter (0.06f) : panelHi);
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (popup != nullptr ? orange : line);
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        g.setColour (name.isEmpty() ? textDim : text);
+        g.setFont (font (15.0f, true));
+        g.drawFittedText (name.isEmpty() ? juce::String ("Presets") : name, getLocalBounds().reduced (8, 0).withTrimmedRight (14),
+                          juce::Justification::centredLeft, 1);
+        juce::Path tri;
+        const float cx = (float) getWidth() - 12.0f, cy = (float) getHeight() * 0.5f;
+        tri.addTriangle (cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
+        g.setColour (textDim);
+        g.fillPath (tri);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        if (popup != nullptr) { close(); return; }
+        open();
+    }
+
+    bool isOpen() const { return popup != nullptr; }
+    bool popupContains (juce::Component* c) const
+    {
+        return popup != nullptr && c != nullptr && (c == popup.get() || popup->isParentOf (c));
+    }
+
+    void close()
+    {
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PresetPicker> (this)]
+        {
+            if (sp != nullptr) { sp->popup.reset(); sp->repaint(); }
+        });
+        if (popup != nullptr) popup->setVisible (false);
+    }
+
+private:
+    class Popup : public juce::Component, private juce::ListBoxModel
+    {
+    public:
+        Popup (PresetPicker& o, juce::StringArray n) : owner (o), names (std::move (n))
+        {
+            setWantsKeyboardFocus (false);
+            list.setModel (this);
+            list.setRowHeight (24);
+            list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+            list.setOutlineThickness (0);
+            addAndMakeVisible (list);
+            addAndMakeVisible (setDefault);
+            setDefault.setColour (juce::TextButton::textColourOffId, SplishTheme::orange);
+            setDefault.onClick = [this] { if (owner.onSetDefault) owner.onSetDefault(); owner.close(); };
+            setDefault.setTooltip ("Save the current settings as the default for new instances");
+            setAlwaysOnTop (true);
+        }
+
+        int getNumRows() override { return names.isEmpty() ? 1 : names.size(); }
+        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+        {
+            using namespace SplishTheme;
+            if (selected) { g.setColour (panelHi.brighter (0.1f)); g.fillRect (0, 0, w, h); }
+            g.setFont (font (14.0f, true));
+            g.setColour (names.isEmpty() ? textDim : (names[row] == owner.name ? orange : text));
+            g.drawText (names.isEmpty() ? juce::String ("No presets yet") : names[row], 10, 0, w - 14, h, juce::Justification::centredLeft);
+        }
+        void listBoxItemClicked (int row, const juce::MouseEvent&) override
+        {
+            if (names.isEmpty()) return;
+            const auto n = names[row];
+            owner.name = n;
+            if (owner.onPick) owner.onPick (n);
+            owner.close();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            using namespace SplishTheme;
+            auto r = getLocalBounds().toFloat();
+            g.setColour (panel);
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (line);
+            g.drawHorizontalLine (footerTop(), 1.0f, (float) getWidth() - 1.0f);
+            g.setColour (orange.withAlpha (0.8f));
+            g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        }
+
+        int footerTop() const { return getHeight() - 36; }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (1);
+            setDefault.setBounds (r.removeFromBottom (34).reduced (6, 4));
+            list.setBounds (r.withTrimmedBottom (1));
+        }
+
+    private:
+        PresetPicker& owner;
+        juce::StringArray names;
+        juce::ListBox list;
+        juce::TextButton setDefault { "SET CURRENT AS DEFAULT" };
+    };
+
+    void open()
+    {
+        auto* top = getTopLevelComponent();
+        if (top == nullptr || top == this) return;
+        popup = std::make_unique<Popup> (*this, getNames ? getNames() : juce::StringArray());
+        const int rows = juce::jlimit (1, 12, juce::jmax (1, getNames ? getNames().size() : 0));
+        const auto me = top->getLocalArea (this, getLocalBounds());
+        popup->setBounds (me.getX(), me.getBottom() + 2, juce::jmax (getWidth(), 240), rows * 24 + 2 + 36);
+        top->addAndMakeVisible (*popup);
+        repaint();
+    }
+
+    juce::String name;
+    std::unique_ptr<Popup> popup;
 };

@@ -29,7 +29,7 @@ std::array<Curve, NumCurves> SplishParams::defaultCurves()
     c[Pitch]        = Curve::flat (curveY (Pitch, 60.0));
     c[Scatter]      = Curve::flat (1.0);
     c[ArpAmount]    = Curve::flat (1.0);
-    c[Velocity]     = Curve::flat (1.0);
+    c[Velocity]     = Curve::flat (curveY (Velocity, 100.0));
     return c;
 }
 
@@ -38,8 +38,8 @@ double curveValue (CurveId id, double y)
     y = std::clamp (y, 0.0, 1.0);
     switch (id)
     {
-        case NoteLength: return y * 200.0;
-        case Pitch:      return y * 127.0;
+        case Pitch:
+        case Velocity:   return y * 127.0;
         default:         return y * 100.0;
     }
 }
@@ -48,8 +48,8 @@ double curveY (CurveId id, double v)
 {
     switch (id)
     {
-        case NoteLength: return std::clamp (v / 200.0, 0.0, 1.0);
-        case Pitch:      return std::clamp (v / 127.0, 0.0, 1.0);
+        case Pitch:
+        case Velocity:   return std::clamp (v / 127.0, 0.0, 1.0);
         default:         return std::clamp (v / 100.0, 0.0, 1.0);
     }
 }
@@ -61,6 +61,7 @@ std::string curveValueText (CurveId id, double y)
     switch (id)
     {
         case Pitch:    return noteName ((int) std::lround (v));
+        case Velocity: std::snprintf (buf, sizeof buf, "%d", (int) std::lround (v)); break;
         default:       std::snprintf (buf, sizeof buf, "%.1f%%", v); break;
     }
     return buf;
@@ -371,7 +372,9 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
     const double span = std::clamp (clip.span, 1e-9, length);
     const double spanFraction = span / length;
 
-    const auto& curves = p.curves;
+    std::array<Curve, NumCurves> curves;
+    for (size_t c = 0; c < curves.size(); ++c)
+        curves[c] = p.curves[c].smoothed();
     const bool useScale = p.scaleEnabled;
     const int root = std::clamp (p.rootNote, 0, 127);
     const std::uint16_t mask = useScale ? scaleMask (p.scaleIndex) : (std::uint16_t) 0;
@@ -406,7 +409,8 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
 
         // length
         const double pct = curveValue (NoteLength, curves[NoteLength].eval (x)) / 100.0;
-        double dur = pct <= 1.0 ? clip.minNoteLength + (gap - clip.minNoteLength) * pct : gap * pct;
+        double dur = clip.minNoteLength + (gap - clip.minNoteLength) * pct
+                   + gap * std::clamp (p.legatoExtend, 0.0, 1.0);
         dur = std::max (dur, clip.minNoteLength);
 
         // pitch
@@ -427,10 +431,10 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             }
         }
 
-        int velocity = std::clamp (p.velocity, 1, 127);
+        int velocity = std::clamp ((int) std::lround (curveValue (Velocity, curves[Velocity].eval (x))), 1, 127);
         if (p.velocityChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, VelocityChance) < p.velocityChance)
         {
-            const int range = (int) std::lround (std::clamp (p.velocityAmount, 0, 126) * curves[Velocity].eval (x));
+            const int range = std::clamp (p.velocityAmount, 0, 126);
             if (range > 0)
                 velocity += scatterOffset (p.velocityDir, range, rand01 (p.seed, (std::uint64_t) i, VelocityValue));
         }

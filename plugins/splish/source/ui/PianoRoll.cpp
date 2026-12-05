@@ -188,13 +188,6 @@ void PianoRoll::paint (juce::Graphics& g)
     }
     g.setColour (panel);
     g.fillRect (0, 0, keyboardWidth, rulerHeight);
-    if (pattern != nullptr)
-    {
-        g.setColour (textDim);
-        g.setFont (font (10.0f, true));
-        g.drawFittedText (juce::String ((int) pattern->notes.size()) + " notes", 4, 0, keyboardWidth - 6, rulerHeight,
-                          juce::Justification::centredLeft, 1);
-    }
 
     // playhead
     if (playhead >= 0.0 && pattern != nullptr)
@@ -389,23 +382,54 @@ void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
     }
 }
 
+juce::String PianoRoll::getTooltip()
+{
+    const auto p = getMouseXYRelative();
+    if (p.y < rulerHeight)
+        return "Drag up/down to zoom, left/right to scroll. Double-click to fit the clip";
+    if (p.x < keyboardWidth)
+        return "Drag up/down to zoom the pitch range. Double-click to fit the notes";
+    return "Drag onto a MIDI track to get the clip. Middle-drag to move around, Ctrl+wheel to zoom";
+}
+
 void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wh)
 {
     const float w = (float) noteArea().getWidth();
     const float dy = wh.isReversed ? -wh.deltaY : wh.deltaY;
+    const float dx = wh.isReversed ? -wh.deltaX : wh.deltaX;
+
+    auto scrollPitch = [this] (float semis)
+    {
+        // accumulate, so small trackpad deltas add up instead of jumping
+        pitchScroll += semis;
+        const int st = (int) pitchScroll;
+        if (st == 0)
+            return;
+        pitchScroll -= (float) st;
+        manualPitchView = true;
+        setPitchView (lowPitch + st, highPitch + st);
+    };
+
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    {
+        timeline.zoomAround (timeline.toU (e.position.x - keyboardWidth, w), std::exp (-dy * 1.5));
+        return;
+    }
+    if (wh.isSmooth)
+    {
+        // trackpad: each axis does one thing, so diagonal swipes don't jump
+        if (dx != 0.0f)
+            timeline.scrollBy (-dx * (timeline.viewEnd - timeline.viewStart) * 0.5);
+        if (dy != 0.0f)
+            scrollPitch (dy * (float) (highPitch - lowPitch) * 0.5f);
+        return;
+    }
     if (e.x < keyboardWidth)
     {
         // wheel over the keys scrolls the pitches
-        const int st = dy > 0 ? 2 : -2;
-        manualPitchView = true;
-        setPitchView (lowPitch + st, highPitch + st);
+        scrollPitch (dy > 0 ? 2.0f : -2.0f);
         return;
     }
-    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
-        timeline.zoomAround (timeline.toU (e.position.x - keyboardWidth, w), std::exp (-dy * 1.5));
-    else
-    {
-        const float d = std::abs (wh.deltaX) > std::abs (dy) ? (wh.isReversed ? -wh.deltaX : wh.deltaX) : dy;
-        timeline.scrollBy (-d * (timeline.viewEnd - timeline.viewStart) * 0.5);
-    }
+    const float d = dx != 0.0f ? dx : dy;
+    timeline.scrollBy (-d * (timeline.viewEnd - timeline.viewStart) * 0.5);
 }
