@@ -104,6 +104,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     choice (SplishID::ArpType, "Arp Type", arps, (int) d.arpType);
 
     integer (SplishID::Seed, "Seed", 1, 999999, (int) d.seed);
+    toggle (SplishID::SynthOn, "Preview Synth", true);
 
     return { p.begin(), p.end() };
 }
@@ -125,7 +126,7 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
             get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed),
             get (SplishID::Velocity), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
-            get (SplishID::VelocityChance) };
+            get (SplishID::VelocityChance), get (SplishID::SynthOn) };
 
     noteEnd.fill (-1);
     startThread (juce::Thread::Priority::low);
@@ -271,6 +272,66 @@ void SplishAudioProcessor::prepareToPlay (double sr, int)
     sampleClock = 0;
     noteEnd.fill (-1);
     wasPlaying = false;
+    voices = {};
+}
+
+void SplishAudioProcessor::renderSynth (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi)
+{
+    const bool enabled = raw.synthOn->load() > 0.5f;
+    const int n = buffer.getNumSamples();
+    const int chans = buffer.getNumChannels();
+    if (chans == 0)
+        return;
+    // ~2 ms attack, ~40 ms release, one-pole
+    const float attack = 1.0f - std::exp (-1.0f / (0.002f * (float) sampleRate));
+    const float release = 1.0f - std::exp (-1.0f / (0.040f * (float) sampleRate));
+    auto* out = buffer.getWritePointer (0);
+
+    auto renderSpan = [&] (int from, int to)
+    {
+        for (auto& v : voices)
+        {
+            if (! v.on && v.level < 1e-5f) { v.level = 0.0f; continue; }
+            const float target = v.on ? v.gain : 0.0f;
+            const float k = v.on ? attack : release;
+            for (int i = from; i < to; ++i)
+            {
+                v.level += (target - v.level) * k;
+                const double ph = v.phase;
+                const float tri = (float) (4.0 * std::abs (ph - std::floor (ph + 0.5)) - 1.0);
+                out[i] += tri * v.level;
+                v.phase += v.inc;
+                if (v.phase >= 1.0) v.phase -= 1.0;
+            }
+        }
+    };
+
+    int pos = 0;
+    for (const auto meta : midi)
+    {
+        const int t = juce::jlimit (0, n, meta.samplePosition);
+        if (t > pos) { renderSpan (pos, t); pos = t; }
+        const auto m = meta.getMessage();
+        if (m.isNoteOn() && enabled)
+        {
+            auto& v = voices[(size_t) m.getNoteNumber()];
+            v.on = true;
+            v.gain = 0.12f * (m.getVelocity() / 127.0f);
+            v.inc = juce::MidiMessage::getMidiNoteInHertz (m.getNoteNumber()) / sampleRate;
+        }
+        else if (m.isNoteOff() || m.isNoteOn())
+            voices[(size_t) m.getNoteNumber()].on = false;
+    }
+    if (pos < n) renderSpan (pos, n);
+
+    if (! enabled)
+        for (auto& v : voices) v.on = false;
+
+    // soft clip, copy to the other channels
+    for (int i = 0; i < n; ++i)
+        out[i] = std::tanh (out[i]);
+    for (int c = 1; c < chans; ++c)
+        buffer.copyFrom (c, 0, out, n);
 }
 
 void SplishAudioProcessor::stopAllNotes (juce::MidiBuffer& midi, int offset)
@@ -326,6 +387,7 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         wasPlaying = false;
         playhead = -1.0;
         sampleClock += numSamples;
+        renderSynth (buffer, midi);
         return;
     }
     if (! wasPlaying)
@@ -387,6 +449,7 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
 
     sampleClock += numSamples;
+    renderSynth (buffer, midi);
 }
 
 //==============================================================================

@@ -5,6 +5,7 @@
 #     [MIDI_INPUT]                 # plugin receives MIDI
 #     [MIDI_OUTPUT]                # plugin sends MIDI
 #     [SYNTH]                      # registers as an instrument
+#     [KEYBOARD_FOCUS]             # editor takes key presses (text fields)
 #     [CATEGORIES "Fx" ...]        # VST3 categories, default "Fx"
 #     SOURCES source/....cpp ...)
 #
@@ -12,7 +13,7 @@
 # code, warning flags, GlitchCore linkage and copy-after-build.
 
 function(miuglitch_add_plugin target)
-    cmake_parse_arguments(P "MIDI_INPUT;MIDI_OUTPUT;SYNTH" "NAME;CODE" "FORMATS;CATEGORIES;SOURCES" ${ARGN})
+    cmake_parse_arguments(P "MIDI_INPUT;MIDI_OUTPUT;SYNTH;KEYBOARD_FOCUS" "NAME;CODE" "FORMATS;CATEGORIES;SOURCES" ${ARGN})
 
     if (NOT P_FORMATS)
         set(P_FORMATS VST3)
@@ -30,6 +31,11 @@ function(miuglitch_add_plugin target)
     else()
         set(needs_midi_out FALSE)
     endif()
+    if (P_KEYBOARD_FOCUS)
+        set(wants_keys TRUE)
+    else()
+        set(wants_keys FALSE)
+    endif()
     if (P_SYNTH)
         set(is_synth TRUE)
     else()
@@ -46,7 +52,7 @@ function(miuglitch_add_plugin target)
         NEEDS_MIDI_INPUT            ${needs_midi}
         NEEDS_MIDI_OUTPUT           ${needs_midi_out}
         IS_MIDI_EFFECT              FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS ${wants_keys}
         VST3_CATEGORIES             ${P_CATEGORIES}
         VST3_CAN_REPLACE_VST2       FALSE
         COPY_PLUGIN_AFTER_BUILD     ${MIUGLITCH_COPY_PLUGINS})

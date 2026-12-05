@@ -7,7 +7,8 @@ Procedural MIDI clip generator (plugin code `Spls`). The generator lives in
 Live can't load VST3 MIDI effects, so Splish registers as an instrument with MIDI out.
 - Live playback: put Splish on a MIDI track, then on another MIDI track set
   *MIDI From* to that track / Splish. The clip loops in time with the transport.
-- Clip: drag anywhere in the piano roll's note area onto a MIDI track.
+- Clip: drag the DRAG MIDI button (or the piano roll) onto a MIDI track.
+- SYNTH (top right) turns on a simple triangle preview synth on the audio output.
 
 ## Controls
 - **Length**: Sync (1/64 note to 128 bars) or Time (ms / s).
@@ -24,7 +25,11 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - **Seed / New seed**: the clip is baked; scatter and random arp only change when you roll a new seed.
 - MIDI input is ignored for now.
 
-Every field: drag up/down, mouse wheel, or click to type. Shift = fine.
+Every field: drag up/down, mouse wheel, click to type, or focus it and type /
+use the arrow keys. Shift = fine. Switching Sync/Time keeps the clip length
+(converted at the host tempo, snapped to the nearest synced length).
+
+With a scale on, the piano roll only shows the notes of the scale.
 
 ## Curves (one editor, tabs, other curves shown behind at the overlay opacity)
 | Curve | Range | Default |
@@ -36,9 +41,12 @@ Every field: drag up/down, mouse wheel, or click to type. Shift = fine.
 | Arp Amount | blend toward the arp | 100% → 100% |
 | Velocity | share of the velocity scatter amount | 100% → 100% |
 
-Drag nodes, drag the small circle on a segment to bend it, drag empty space to
-draw on the grid, Shift-drag to draw steps, double-click to add or delete a
-node, right-click to delete. The editor shares the piano roll's zoom and grid;
+Drag empty space to box-select (Ctrl adds), drag a node to move it or the
+whole selection, Delete / right-click deletes, Ctrl+A selects all. Drag the
+small circle on a segment to bend it. Shift-drag draws steps on the grid,
+Alt-drag draws lines through grid points. Double-click adds or deletes a node.
+Undo / Redo (Ctrl+Z / Ctrl+Shift+Z) and Reset (this curve to default) are
+above the editor. The editor shares the piano roll's zoom and grid;
 the grid menu picks Auto (adapts to zoom) or a fixed division, including triplets.
 
 Piano roll: drag the ruler up/down to zoom, left/right to scroll, double-click

@@ -9,6 +9,7 @@
 #include "ValueField.h"
 #include "PianoRoll.h"
 #include "CurveEditor.h"
+#include "DragButton.h"
 
 //==============================================================================
 // Layout:
@@ -34,6 +35,8 @@ private:
     void updateNodeFields();
     void selectTab (Splish::CurveId);
     void dragClipOut();
+    void switchLengthMode (bool toTime);
+    void updateHistoryButtons();
 
     juce::TextButton& makeToggle (const juce::String& buttonText, juce::Colour accent);
     void bindToggle (juce::TextButton&, const juce::String& paramId);
@@ -59,6 +62,8 @@ private:
     juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {};
     juce::TextButton *scUp {}, *scDown {}, *scBi {}, *newSeedBtn {};
     juce::TextButton *velUp {}, *velDown {}, *velBi {};
+    juce::TextButton *synthBtn {}, *undoBtn {}, *redoBtn {}, *resetBtn {}, *deleteBtn {};
+    DragButton dragMidi;
     std::array<juce::TextButton*, Splish::NumCurves> tabs {};
 
     juce::ComboBox scaleBox, chordBox, arpTypeBox, gridBox;
@@ -70,7 +75,7 @@ private:
 
     std::shared_ptr<const Splish::Pattern> pattern;
     int seenVersion = -1;
-    juce::Rectangle<int> controlsPanel, curvePanel, topBar;
+    juce::Rectangle<int> controlsPanel, curvePanel, topBar, subtitleArea;
     juce::TooltipWindow tooltips { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplishAudioProcessorEditor)

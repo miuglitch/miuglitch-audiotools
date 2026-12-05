@@ -36,6 +36,7 @@ namespace SplishID
     inline const juce::String Octaves       = "octaves";
     inline const juce::String ArpType       = "arp_type";
     inline const juce::String Seed          = "seed";
+    inline const juce::String SynthOn       = "synth_on";
 }
 
 class SplishAudioProcessor : public juce::AudioProcessor,
@@ -99,6 +100,16 @@ private:
     void run() override;
 
     void stopAllNotes (juce::MidiBuffer&, int sampleOffset);
+    void renderSynth (juce::AudioBuffer<float>&, const juce::MidiBuffer&);
+
+    // Preview synth: one triangle voice per key (Splish never overlaps a key).
+    struct Voice
+    {
+        double phase = 0.0, inc = 0.0;
+        float level = 0.0f, gain = 0.0f;
+        bool on = false;
+    };
+    std::array<Voice, 128> voices {};
 
     // parameters
     struct Raw
@@ -110,7 +121,7 @@ private:
         std::atomic<float>* scatterChance; std::atomic<float>* arpOn; std::atomic<float>* chord;
         std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
         std::atomic<float>* velocity; std::atomic<float>* velocityDir; std::atomic<float>* velocityAmount;
-        std::atomic<float>* velocityChance;
+        std::atomic<float>* velocityChance; std::atomic<float>* synthOn;
     } raw {};
 
     mutable juce::CriticalSection curveLock;

@@ -9,6 +9,7 @@ miuglitch_add_plugin(Splish
     MIDI_INPUT
     MIDI_OUTPUT
     SYNTH
+    KEYBOARD_FOCUS
     CATEGORIES "Instrument" "Generator"
     SOURCES
         source/PluginProcessor.cpp
@@ -16,6 +17,7 @@ miuglitch_add_plugin(Splish
         source/PluginEditor.cpp
         source/PluginEditor.h
         source/ui/Theme.h
+        source/ui/DragButton.h
         source/ui/Timeline.h
         source/ui/ValueField.cpp
         source/ui/ValueField.h

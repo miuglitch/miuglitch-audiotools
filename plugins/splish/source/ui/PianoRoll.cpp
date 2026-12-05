@@ -28,6 +28,7 @@ void PianoRoll::setScale (int root, std::uint16_t mask)
     {
         scaleRoot = root;
         scaleMask = mask;
+        fitPitch();
         repaint();
     }
 }
@@ -55,12 +56,19 @@ void PianoRoll::fitPitch()
     while (hi - lo < 12) { --lo; ++hi; }
     lowPitch = juce::jlimit (0, 127, lo);
     highPitch = juce::jlimit (0, 127, hi);
+    buildRows();
 }
 
-float PianoRoll::pitchToY (double pitch, juce::Rectangle<int> a) const
+void PianoRoll::buildRows()
 {
-    const double rows = highPitch - lowPitch + 1;
-    return (float) (a.getY() + (highPitch - pitch) / rows * a.getHeight());
+    rows.clear();
+    rowOf.fill (-1);
+    for (int p = highPitch; p >= lowPitch; --p)
+        if (scaleMask == 0 || Splish::inScale (p, scaleRoot, scaleMask))
+        {
+            rowOf[(size_t) p] = (int) rows.size();
+            rows.push_back (p);
+        }
 }
 
 static bool isBlack (int p)
@@ -74,18 +82,16 @@ void PianoRoll::paint (juce::Graphics& g)
     g.fillAll (bg);
     const auto area = noteArea();
     const float w = (float) area.getWidth();
-    const float rowH = (float) area.getHeight() / (float) (highPitch - lowPitch + 1);
+    const float rowH = rowHeight (area);
 
-    // rows
-    for (int p = lowPitch; p <= highPitch; ++p)
+    // rows (with a scale on, only the notes of the scale are shown)
+    for (size_t r = 0; r < rows.size(); ++r)
     {
-        const auto row = juce::Rectangle<float> ((float) area.getX(), pitchToY (p + 1, area), w, rowH);
-        juce::Colour c = isBlack (p) ? juce::Colour (0xff1a1b1e) : juce::Colour (0xff222428);
-        if (scaleMask != 0 && Splish::inScale (p, scaleRoot, scaleMask))
-            c = c.interpolatedWith (orange, 0.06f);
-        g.setColour (c);
+        const int p = rows[r];
+        const auto row = juce::Rectangle<float> ((float) area.getX(), area.getY() + r * rowH, w, rowH);
+        g.setColour (isBlack (p) ? juce::Colour (0xff1a1b1e) : juce::Colour (0xff222428));
         g.fillRect (row);
-        if (p % 12 == 0)
+        if (p % 12 == 0 || (scaleMask != 0 && ((p - scaleRoot) % 12 + 12) % 12 == 0))
         {
             g.setColour (gridMinor);
             g.drawHorizontalLine ((int) row.getBottom(), (float) area.getX(), (float) area.getRight());
@@ -95,7 +101,7 @@ void PianoRoll::paint (juce::Graphics& g)
         auto key = juce::Rectangle<float> (0.0f, row.getY(), (float) keyboardWidth, rowH);
         g.setColour (isBlack (p) ? juce::Colour (0xff111214) : juce::Colour (0xffc9cacd));
         g.fillRect (key.reduced (0.0f, rowH > 6 ? 0.5f : 0.0f));
-        if (scaleMask != 0 && Splish::inScale (p, scaleRoot, scaleMask))
+        if (scaleMask != 0 && ((p - scaleRoot) % 12 + 12) % 12 == 0)
         {
             g.setColour (orange);
             g.fillRect (key.withWidth (3.0f));
@@ -186,7 +192,7 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
         return;
     const auto& notes = pattern->notes;
     const float w = (float) area.getWidth();
-    const float rowH = (float) area.getHeight() / (float) (highPitch - lowPitch + 1);
+    const float rowH = rowHeight (area);
 
     auto first = std::lower_bound (notes.begin(), notes.end(), timeline.viewStart - timeline.length,
                                    [] (const Splish::NoteEvent& e, double v) { return e.start < v; });
@@ -199,20 +205,21 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
         // Dense: rasterise into one cell per (pixel column, pitch row), then
         // draw horizontal runs. Cost depends on pixels, not on note count.
         const int cols = area.getWidth();
-        const int rows = highPitch - lowPitch + 1;
-        std::vector<std::uint8_t> cells ((size_t) cols * (size_t) rows, 0);
+        const int numRows = (int) rows.size();
+        std::vector<std::uint8_t> cells ((size_t) cols * (size_t) numRows, 0);
         for (auto it = first; it != last; ++it)
         {
-            if (it->pitch < lowPitch || it->pitch > highPitch) continue;
+            const int r = rowOf[it->pitch];
+            if (r < 0) continue;
             const double e = it->start + it->length;
             if (e < timeline.viewStart) continue;
             const int x0 = juce::jlimit (0, cols - 1, (int) timeline.toX (it->start, w));
             const int x1 = juce::jlimit (0, cols - 1, (int) timeline.toX (e, w));
-            auto* row = cells.data() + (size_t) (highPitch - it->pitch) * (size_t) cols;
+            auto* row = cells.data() + (size_t) r * (size_t) cols;
             for (int x = x0; x <= x1; ++x) row[x] = 1;
         }
         g.setColour (orange);
-        for (int r = 0; r < rows; ++r)
+        for (int r = 0; r < numRows; ++r)
         {
             const auto* row = cells.data() + (size_t) r * (size_t) cols;
             const float y = area.getY() + r * rowH;
@@ -230,19 +237,20 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
 
     for (auto it = first; it != last; ++it)
     {
-        if (it->pitch < lowPitch || it->pitch > highPitch) continue;
+        const int r = rowOf[it->pitch];
+        if (r < 0) continue;
         const double e = it->start + it->length;
         if (e < timeline.viewStart) continue;
         const float x0 = area.getX() + (float) timeline.toX (it->start, w);
         const float x1 = area.getX() + (float) timeline.toX (e, w);
-        auto r = juce::Rectangle<float> (x0, pitchToY (it->pitch + 1, area), juce::jmax (1.5f, x1 - x0), rowH).reduced (0.0f, rowH > 5 ? 0.5f : 0.0f);
+        auto rect = juce::Rectangle<float> (x0, area.getY() + r * rowH, juce::jmax (1.5f, x1 - x0), rowH).reduced (0.0f, rowH > 5 ? 0.5f : 0.0f);
         const float vel = it->velocity / 127.0f;
         g.setColour (orange.withMultipliedBrightness (0.45f + 0.55f * vel));
-        g.fillRoundedRectangle (r, juce::jmin (2.0f, rowH * 0.25f));
-        if (r.getWidth() > 4 && rowH > 5)
+        g.fillRoundedRectangle (rect, juce::jmin (2.0f, rowH * 0.25f));
+        if (rect.getWidth() > 4 && rowH > 5)
         {
             g.setColour (black.withAlpha (0.5f));
-            g.drawRoundedRectangle (r, juce::jmin (2.0f, rowH * 0.25f), 1.0f);
+            g.drawRoundedRectangle (rect, juce::jmin (2.0f, rowH * 0.25f), 1.0f);
         }
     }
 }

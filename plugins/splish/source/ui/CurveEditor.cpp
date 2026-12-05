@@ -68,6 +68,7 @@ CurveEditor::CurveEditor (Timeline& t) : timeline (t)
 {
     curves = Splish::SplishParams::defaultCurves();
     timeline.listeners.push_back ([this] { repaint(); });
+    setWantsKeyboardFocus (true);
 }
 
 CurveEditor::~CurveEditor() = default;
@@ -77,8 +78,8 @@ void CurveEditor::setCurves (const std::array<Curve, Splish::NumCurves>& c)
     if (drag != Drag::None)
         return;   // don't fight the user mid-gesture
     curves = c;
-    if (selected >= (int) activeCurve().nodes.size())
-        select (-1);
+    if (selection.size() != activeCurve().nodes.size())
+        clearSelection();
     repaint();
 }
 
@@ -87,7 +88,7 @@ void CurveEditor::setActive (Splish::CurveId id)
     if (id != active)
     {
         active = id;
-        select (-1);
+        clearSelection();
         repaint();
     }
 }
@@ -100,11 +101,16 @@ void CurveEditor::setOverlayOpacity (float o)
 
 void CurveEditor::select (int i)
 {
+    selection.assign (activeCurve().nodes.size(), false);
+    if (i >= 0 && i < (int) selection.size())
+        selection[(size_t) i] = true;
     selected = i;
     if (onSelectionChanged)
         onSelectionChanged();
     repaint();
 }
+
+void CurveEditor::clearSelection() { select (-1); }
 
 //==============================================================================
 juce::Rectangle<float> CurveEditor::plotArea() const
@@ -287,7 +293,7 @@ void CurveEditor::paint (juce::Graphics& g)
         const juce::Point<float> p (xToScreen (n.x), yToScreen (n.y));
         if (p.x < a.getX() - 8 || p.x > a.getRight() + 8)
             continue;
-        const bool sel = i == selected;
+        const bool sel = i < (int) selection.size() && selection[(size_t) i];
         g.setColour (sel ? white : col);
         g.fillEllipse (juce::Rectangle<float> (kNodeRadius * 2, kNodeRadius * 2).withCentre (p));
         if (sel)
@@ -310,6 +316,14 @@ void CurveEditor::paint (juce::Graphics& g)
         }
     }
 
+    if (drag == Drag::Marquee)
+    {
+        g.setColour (col.withAlpha (0.12f));
+        g.fillRect (marquee);
+        g.setColour (col.withAlpha (0.8f));
+        g.drawRect (marquee, 1.0f);
+    }
+
     g.setColour (line);
     g.drawRect (getLocalBounds());
 }
@@ -327,24 +341,44 @@ void CurveEditor::mouseMove (const juce::MouseEvent& e)
 
 void CurveEditor::mouseDown (const juce::MouseEvent& e)
 {
+    grabKeyboardFocus();
+    dragStart = e.position;
     const int node = hitNode (e.position);
+    const bool additive = e.mods.isCommandDown() || e.mods.isCtrlDown();
+
     if (e.mods.isPopupMenu())
     {
-        auto& n = curves[(size_t) active].nodes;
-        if (node > 0 && node + 1 < (int) n.size())
+        if (node >= 0)
         {
-            n.erase (n.begin() + node);
-            select (-1);
-            commit();
+            if (node >= (int) selection.size() || ! selection[(size_t) node])
+                select (node);
+            deleteSelection();
         }
         return;
     }
 
     if (node >= 0)
     {
-        drag = Drag::Node;
+        if (additive)
+        {
+            selection[(size_t) node] = ! selection[(size_t) node];
+            selected = selection[(size_t) node] ? node : -1;
+            if (onSelectionChanged) onSelectionChanged();
+            repaint();
+            return;
+        }
+        if (! selection[(size_t) node])
+            select (node);
+        else
+        {
+            selected = node;
+            if (onSelectionChanged) onSelectionChanged();
+        }
+        drag = Drag::Move;
         dragIndex = node;
-        select (node);
+        moveOrigin = activeCurve().nodes;
+        moveOriginSel = selection;
+        beginGesture();
         return;
     }
     if (const int h = hitHandle (e.position); h >= 0)
@@ -352,12 +386,25 @@ void CurveEditor::mouseDown (const juce::MouseEvent& e)
         drag = Drag::Bend;
         dragIndex = h;
         bendStart = activeCurve().nodes[(size_t) h].bend;
+        beginGesture();
         return;
     }
 
-    drag = Drag::Draw;
-    lastDrawX = -1.0;
-    drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y)), e.mods.isShiftDown());
+    if (e.mods.isShiftDown() || e.mods.isAltDown())
+    {
+        drag = Drag::Draw;
+        drawSteps = e.mods.isShiftDown();
+        lastDrawX = -1.0;
+        beginGesture();
+        drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y)), drawSteps);
+        return;
+    }
+
+    drag = Drag::Marquee;
+    marquee = { e.position, e.position };
+    if (! additive)
+        clearSelection();
+    marqueeBase = selection;
 }
 
 void CurveEditor::mouseDrag (const juce::MouseEvent& e)
@@ -365,17 +412,48 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
     auto& c = curves[(size_t) active];
     switch (drag)
     {
-        case Drag::Node:
+        case Drag::Move:
         {
-            auto& n = c.nodes[(size_t) dragIndex];
-            n.y = snapY (screenToY (e.position.y));
-            const bool endpoint = dragIndex == 0 || dragIndex + 1 == (int) c.nodes.size();
-            if (! endpoint)
+            const auto a = plotArea();
+            const double dx = (e.position.x - dragStart.x) / a.getWidth() * (timeline.viewEnd - timeline.viewStart) / timeline.length;
+            const double dy = (dragStart.y - e.position.y) / a.getHeight();
+            const size_t n = moveOrigin.size();
+
+            std::vector<std::pair<CurveNode, bool>> moved;
+            moved.reserve (n);
+            for (size_t i = 0; i < n; ++i)
             {
-                double x = screenToX (e.position.x);
-                if (e.mods.isShiftDown())
-                    x = std::round (x / gridStepX()) * gridStepX();
-                n.x = juce::jlimit (c.nodes[(size_t) dragIndex - 1].x, c.nodes[(size_t) dragIndex + 1].x, x);
+                auto node = moveOrigin[i];
+                const bool s = moveOriginSel[i];
+                if (s)
+                {
+                    node.y = snapY (juce::jlimit (0.0, 1.0, node.y + dy));
+                    if (i != 0 && i + 1 != n)
+                    {
+                        double x = node.x + dx;
+                        if (e.mods.isShiftDown())
+                            x = std::round (x / gridStepX()) * gridStepX();
+                        node.x = juce::jlimit (1e-9, 1.0 - 1e-9, x);
+                    }
+                }
+                moved.push_back ({ node, s });
+            }
+            // keep the endpoints in place, sort the rest by x
+            std::stable_sort (moved.begin() + 1, moved.end() - 1,
+                              [] (const auto& p, const auto& q) { return p.first.x < q.first.x; });
+            c.nodes.clear();
+            selection.clear();
+            for (auto& m : moved) { c.nodes.push_back (m.first); selection.push_back (m.second); }
+            // primary: the moved copy of the node we grabbed
+            {
+                auto target = moveOrigin[(size_t) dragIndex];
+                double bestD = 1e9;
+                for (size_t i = 0; i < n; ++i)
+                    if (selection[i])
+                    {
+                        const double d = std::abs (c.nodes[i].x - juce::jlimit (0.0, 1.0, target.x + dx));
+                        if (d < bestD) { bestD = d; selected = (int) i; }
+                    }
             }
             commit();
             if (onSelectionChanged) onSelectionChanged();
@@ -391,8 +469,24 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
             break;
         }
         case Drag::Draw:
-            drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y)), e.mods.isShiftDown());
+            drawAt (screenToX (e.position.x), snapY (screenToY (e.position.y)), drawSteps);
             break;
+        case Drag::Marquee:
+        {
+            marquee = juce::Rectangle<float> (dragStart, e.position);
+            selection = marqueeBase;
+            selection.resize (c.nodes.size(), false);
+            selected = -1;
+            for (size_t i = 0; i < c.nodes.size(); ++i)
+                if (marquee.contains (xToScreen (c.nodes[i].x), yToScreen (c.nodes[i].y)))
+                {
+                    selection[i] = true;
+                    if (selected < 0) selected = (int) i;
+                }
+            if (onSelectionChanged) onSelectionChanged();
+            repaint();
+            break;
+        }
         case Drag::None:
             break;
     }
@@ -400,18 +494,23 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
 
 void CurveEditor::mouseUp (const juce::MouseEvent&)
 {
+    const bool wasMarquee = drag == Drag::Marquee;
     drag = Drag::None;
     dragIndex = -1;
+    gestureArmed = false;
+    if (wasMarquee)
+        repaint();
 }
 
 void CurveEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
     auto& n = curves[(size_t) active].nodes;
     const int node = hitNode (e.position);
+    beginGesture();
     if (node > 0 && node + 1 < (int) n.size())
     {
         n.erase (n.begin() + node);
-        select (-1);
+        clearSelection();
     }
     else if (node < 0)
     {
@@ -422,8 +521,36 @@ void CurveEditor::mouseDoubleClick (const juce::MouseEvent& e)
         const int idx = (int) std::distance (n.begin(), n.insert (it, nn));
         select (idx);
     }
+    else
+        return;
     drag = Drag::None;
     commit();
+}
+
+bool CurveEditor::keyPressed (const juce::KeyPress& k)
+{
+    const bool cmd = k.getModifiers().isCommandDown() || k.getModifiers().isCtrlDown();
+    if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+    {
+        deleteSelection();
+        return true;
+    }
+    if (cmd && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
+    {
+        if (k.getModifiers().isShiftDown()) redo(); else undo();
+        return true;
+    }
+    if (cmd && (k.getKeyCode() == 'Y' || k.getKeyCode() == 'y'))
+    {
+        redo();
+        return true;
+    }
+    if (cmd && (k.getKeyCode() == 'A' || k.getKeyCode() == 'a'))
+    {
+        selectAll();
+        return true;
+    }
+    return false;
 }
 
 void CurveEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -469,7 +596,8 @@ void CurveEditor::drawAt (double x, double y, bool steps)
     }
     lastDrawX = x;
     lastDrawY = y;
-    select (-1);
+    if (selected >= 0 || std::find (selection.begin(), selection.end(), true) != selection.end())
+        clearSelection();
     commit();
 }
 
@@ -491,9 +619,94 @@ void CurveEditor::setSelectedNodeY (double y)
     commit();
 }
 
+void CurveEditor::beginGesture()
+{
+    gestureSnapshot = curves;
+    gestureArmed = true;
+}
+
 void CurveEditor::commit()
 {
+    if (gestureArmed)
+    {
+        if (undoStack.empty() || undoStack.back() != gestureSnapshot)
+        {
+            undoStack.push_back (gestureSnapshot);
+            if (undoStack.size() > 200) undoStack.erase (undoStack.begin());
+            redoStack.clear();
+            if (onHistoryChanged) onHistoryChanged();
+        }
+        gestureArmed = false;
+    }
+    if (selection.size() != activeCurve().nodes.size())
+        selection.resize (activeCurve().nodes.size(), false);
     repaint();
     if (onCurveChanged)
         onCurveChanged (active, curves[(size_t) active]);
+}
+
+void CurveEditor::notifyAll (const std::array<Curve, Splish::NumCurves>& before)
+{
+    clearSelection();
+    repaint();
+    if (onCurveChanged)
+        for (int i = 0; i < Splish::NumCurves; ++i)
+            if (curves[(size_t) i] != before[(size_t) i])
+                onCurveChanged ((Splish::CurveId) i, curves[(size_t) i]);
+    if (onHistoryChanged) onHistoryChanged();
+}
+
+void CurveEditor::undo()
+{
+    if (undoStack.empty()) return;
+    const auto before = curves;
+    redoStack.push_back (curves);
+    curves = undoStack.back();
+    undoStack.pop_back();
+    notifyAll (before);
+}
+
+void CurveEditor::redo()
+{
+    if (redoStack.empty()) return;
+    const auto before = curves;
+    undoStack.push_back (curves);
+    curves = redoStack.back();
+    redoStack.pop_back();
+    notifyAll (before);
+}
+
+void CurveEditor::resetActive()
+{
+    beginGesture();
+    curves[(size_t) active] = Splish::SplishParams::defaultCurves()[(size_t) active];
+    clearSelection();
+    commit();
+}
+
+void CurveEditor::deleteSelection()
+{
+    auto& n = curves[(size_t) active].nodes;
+    if (selection.size() != n.size()) return;
+    std::vector<CurveNode> kept;
+    bool any = false;
+    for (size_t i = 0; i < n.size(); ++i)
+    {
+        const bool endpoint = i == 0 || i + 1 == n.size();
+        if (selection[i] && ! endpoint) { any = true; continue; }
+        kept.push_back (n[i]);
+    }
+    if (! any) return;
+    beginGesture();
+    n = std::move (kept);
+    clearSelection();
+    commit();
+}
+
+void CurveEditor::selectAll()
+{
+    selection.assign (activeCurve().nodes.size(), true);
+    selected = 0;
+    if (onSelectionChanged) onSelectionChanged();
+    repaint();
 }

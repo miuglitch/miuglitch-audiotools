@@ -69,6 +69,12 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     syncBtn = &makeToggle ("SYNC", orange);
     timeBtn = &makeToggle ("TIME", orange);
     bindChoiceButtons ({ syncBtn, timeBtn }, SplishID::LengthMode);
+    // switching keeps the clip length: convert at the host tempo, then snap
+    syncBtn->onClick = [this] { switchLengthMode (false); };
+    timeBtn->onClick = [this] { switchLengthMode (true); };
+
+    addAndMakeVisible (dragMidi);
+    dragMidi.onDragOut = [this] { dragClipOut(); };
 
     for (auto* f : { &syncLength, &timeLength, &noteCount, &maxNotes, &root, &octaves, &seed,
                      &scatterAmount, &scatterChance, &overlay, &nodePos, &nodeValue,
@@ -163,6 +169,28 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     newSeedBtn->onClick = [this] { proc.randomiseSeed(); };
     newSeedBtn->setTooltip ("Roll a new random seed for scatter and random arp");
 
+    synthBtn = &makeToggle ("SYNTH", teal);
+    bindToggle (*synthBtn, SplishID::SynthOn);
+    synthBtn->setTooltip ("Preview synth: a simple triangle oscillator plays the clip");
+
+    // ---- curve editor tools
+    undoBtn = &makeToggle ("UNDO", orange);
+    redoBtn = &makeToggle ("REDO", orange);
+    resetBtn = &makeToggle ("RESET", orange);
+    deleteBtn = &makeToggle ("DELETE", orange);
+    for (auto* b : { undoBtn, redoBtn, resetBtn, deleteBtn })
+        b->setClickingTogglesState (false);
+    undoBtn->onClick = [this] { curveEditor.undo(); };
+    redoBtn->onClick = [this] { curveEditor.redo(); };
+    resetBtn->onClick = [this] { curveEditor.resetActive(); };
+    deleteBtn->onClick = [this] { curveEditor.deleteSelection(); };
+    undoBtn->setTooltip ("Undo curve edit (Ctrl+Z)");
+    redoBtn->setTooltip ("Redo curve edit (Ctrl+Shift+Z)");
+    resetBtn->setTooltip ("Reset this curve to its default");
+    deleteBtn->setTooltip ("Delete the selected nodes (Delete key)");
+    curveEditor.onHistoryChanged = [this] { updateHistoryButtons(); };
+    updateHistoryButtons();
+
     // ---- scatter (under the curve editor, scatter tab)
     scUp = &makeToggle ("UP", purple);
     scDown = &makeToggle ("DOWN", purple);
@@ -245,6 +273,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
         return (bar * timeline.beatsPerBar + beat + six / 16.0) / timeline.length;
     };
     nodePos.onChange = [this] (double x) { curveEditor.setSelectedNodeX (x); };
+    nodePos.onGestureBegin = [this] { curveEditor.beginGesture(); };
+    nodeValue.onGestureBegin = [this] { curveEditor.beginGesture(); };
 
     nodeValue.onChange = [this] (double v) { curveEditor.setSelectedNodeY (curveY (curveEditor.getActive(), v)); };
 
@@ -429,6 +459,51 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     updateVisibility();
 }
 
+void SplishAudioProcessorEditor::updateHistoryButtons()
+{
+    undoBtn->setEnabled (curveEditor.canUndo());
+    redoBtn->setEnabled (curveEditor.canRedo());
+    undoBtn->setAlpha (curveEditor.canUndo() ? 1.0f : 0.4f);
+    redoBtn->setAlpha (curveEditor.canRedo() ? 1.0f : 0.4f);
+}
+
+void SplishAudioProcessorEditor::switchLengthMode (bool toTime)
+{
+    auto* mode = proc.apvts.getParameter (SplishID::LengthMode);
+    const bool isTime = mode->getValue() > 0.5f;
+    if (isTime == toTime)
+        return;
+
+    const auto host = proc.getHostInfo();
+    const auto params = proc.snapshotParams();
+    if (toTime)
+    {
+        const double beats = syncLengthBeats (params.syncLengthIndex, host.beatsPerBar);
+        auto* ms = proc.apvts.getParameter (SplishID::TimeLength);
+        ms->beginChangeGesture();
+        ms->setValueNotifyingHost (ms->convertTo0to1 ((float) (beats * 60000.0 / host.bpm)));
+        ms->endChangeGesture();
+    }
+    else
+    {
+        const double beats = params.timeLengthMs / 60000.0 * host.bpm;
+        int best = 0;
+        double bestD = 1e18;
+        for (int i = 0; i < (int) syncLengths().size(); ++i)
+        {
+            const double d = std::abs (std::log (syncLengthBeats (i, host.beatsPerBar) / juce::jmax (1e-9, beats)));
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        auto* len = proc.apvts.getParameter (SplishID::SyncLength);
+        len->beginChangeGesture();
+        len->setValueNotifyingHost (len->convertTo0to1 ((float) best));
+        len->endChangeGesture();
+    }
+    mode->beginChangeGesture();
+    mode->setValueNotifyingHost (toTime ? 1.0f : 0.0f);
+    mode->endChangeGesture();
+}
+
 void SplishAudioProcessorEditor::dragClipOut()
 {
     auto p = proc.getLatestPattern();
@@ -456,8 +531,7 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("SPLISH", title.removeFromLeft (120), juce::Justification::centredLeft);
     g.setColour (textDim);
     g.setFont (font (12.0f));
-    g.drawText ("procedural MIDI clips  |  drag the piano roll onto a MIDI track",
-                title.removeFromLeft (420), juce::Justification::centredLeft);
+    g.drawText ("procedural MIDI clips", subtitleArea, juce::Justification::centredLeft);
 
     // section labels in the controls panel
     g.setFont (font (11.0f, true));
@@ -477,12 +551,19 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
 void SplishAudioProcessorEditor::resized()
 {
     auto r = getLocalBounds();
-    topBar = r.removeFromTop (52);
+    topBar = r.removeFromTop (56);
     {
-        auto t = topBar.reduced (12, 9);
+        auto t = topBar.reduced (12, 8);
         newSeedBtn->setBounds (t.removeFromRight (100));
         t.removeFromRight (8);
         seed.setBounds (t.removeFromRight (150));
+        t.removeFromRight (8);
+        synthBtn->setBounds (t.removeFromRight (80));
+
+        t.removeFromLeft (124);
+        dragMidi.setBounds (t.removeFromLeft (200));
+        t.removeFromLeft (16);
+        subtitleArea = t.removeFromLeft (200);
     }
 
     r.reduce (8, 0);
@@ -544,10 +625,16 @@ void SplishAudioProcessorEditor::resized()
     {
         auto c = curvePanel.reduced (10, 8);
         auto tabRow = c.removeFromTop (28);
-        overlay.setBounds (tabRow.removeFromRight (120));
-        tabRow.removeFromRight (6);
-        gridBox.setBounds (tabRow.removeFromRight (120));
-        tabRow.removeFromRight (10);
+        c.removeFromTop (6);
+        auto tools = c.removeFromTop (28);
+        overlay.setBounds (tools.removeFromRight (120));
+        tools.removeFromRight (6);
+        gridBox.setBounds (tools.removeFromRight (130));
+        for (auto* b : { undoBtn, redoBtn, resetBtn, deleteBtn })
+        {
+            b->setBounds (tools.removeFromLeft (70).reduced (0, 2));
+            tools.removeFromLeft (6);
+        }
         const int tw = tabRow.getWidth() / NumCurves;
         for (int i = 0; i < NumCurves; ++i)
             tabs[(size_t) i]->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));

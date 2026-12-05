@@ -41,11 +41,15 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void focusGained (FocusChangeType) override { repaint(); }
+    void focusLost (FocusChangeType) override { repaint(); }
 
 private:
+    void stepBy (int steps, bool fine);
+    void showEditor (const juce::String& initialText, bool selectAll);
     double clampValue (double v) const;
     void userSet (double v);
-    void showEditor();
     void commitEditor();
 
     juce::String label;

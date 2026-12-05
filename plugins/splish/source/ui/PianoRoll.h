@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <memory>
+#include <vector>
 
 #include "seq/splish/splish.h"
 #include "Timeline.h"
@@ -40,12 +42,15 @@ public:
 private:
     juce::Rectangle<int> noteArea() const;
     void fitPitch();
-    float pitchToY (double pitch, juce::Rectangle<int> area) const;
+    void buildRows();
+    float rowHeight (juce::Rectangle<int> area) const { return (float) area.getHeight() / (float) juce::jmax ((size_t) 1, rows.size()); }
     void drawNotes (juce::Graphics&, juce::Rectangle<int> area);
 
     Timeline& timeline;
     std::shared_ptr<const Splish::Pattern> pattern;
     int lowPitch = 48, highPitch = 72;
+    std::vector<int> rows;              // visible pitches, top to bottom (out-of-scale rows hidden)
+    std::array<int, 128> rowOf {};      // row index per pitch, -1 when hidden
     int scaleRoot = 60;
     std::uint16_t scaleMask = 0;
     double playhead = -1.0;

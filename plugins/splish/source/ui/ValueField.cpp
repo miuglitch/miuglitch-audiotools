@@ -7,6 +7,7 @@ ValueField::ValueField (juce::String l) : label (std::move (l)), accent (orange)
 {
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     setRepaintsOnMouseActivity (true);
+    setWantsKeyboardFocus (true);
 }
 
 ValueField::~ValueField() = default;
@@ -50,7 +51,7 @@ void ValueField::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour (isMouseOverOrDragging() ? panelHi.brighter (0.06f) : panelHi);
     g.fillRoundedRectangle (r, 3.0f);
-    g.setColour (dragging ? accent : line);
+    g.setColour (dragging || hasKeyboardFocus (false) ? accent : line);
     g.drawRoundedRectangle (r, 3.0f, 1.0f);
 
     auto inner = getLocalBounds().reduced (6, 2);
@@ -69,6 +70,7 @@ void ValueField::paint (juce::Graphics& g)
 
 void ValueField::mouseDown (const juce::MouseEvent&)
 {
+    grabKeyboardFocus();
     dragStartValue = value;
     dragging = false;
 }
@@ -110,7 +112,7 @@ void ValueField::mouseUp (const juce::MouseEvent& e)
         return;
     }
     if (e.mouseWasClicked() && e.mods.isLeftButtonDown())
-        showEditor();
+        showEditor (toText ? toText (value) : juce::String (value), true);
 }
 
 void ValueField::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -121,7 +123,11 @@ void ValueField::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
         return;
     wheelAccum -= notches * 0.1f;
 
-    const bool fine = e.mods.isShiftDown();
+    stepBy (notches, e.mods.isShiftDown());
+}
+
+void ValueField::stepBy (int notches, bool fine)
+{
     double v;
     if (stepper)
         v = stepper (value, notches);
@@ -141,15 +147,38 @@ void ValueField::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
     if (onGestureEnd) onGestureEnd();
 }
 
-void ValueField::showEditor()
+// Keyboard: type to enter a value, Enter to edit, arrows to step.
+bool ValueField::keyPressed (const juce::KeyPress& k)
+{
+    if (editor != nullptr)
+        return false;
+    const bool fine = k.getModifiers().isShiftDown();
+    if (k == juce::KeyPress::upKey)   { stepBy (1, fine);  return true; }
+    if (k == juce::KeyPress::downKey) { stepBy (-1, fine); return true; }
+    if (k == juce::KeyPress::returnKey)
+    {
+        showEditor (toText ? toText (value) : juce::String (value), true);
+        return true;
+    }
+    const auto c = k.getTextCharacter();
+    if (c > ' ' && ! k.getModifiers().isCommandDown() && ! k.getModifiers().isCtrlDown())
+    {
+        showEditor (juce::String::charToString (c), false);
+        return true;
+    }
+    return false;
+}
+
+void ValueField::showEditor (const juce::String& initialText, bool selectAllText)
 {
     editor = std::make_unique<juce::TextEditor>();
     addAndMakeVisible (*editor);
     editor->setBounds (getLocalBounds().reduced (2));
     editor->setFont (font (15.0f, true));
     editor->setJustification (juce::Justification::centredLeft);
-    editor->setText (toText ? toText (value) : juce::String (value), false);
-    editor->selectAll();
+    editor->setText (initialText, false);
+    if (selectAllText) editor->selectAll();
+    else editor->moveCaretToEnd();
     editor->onReturnKey = [this] { commitEditor(); };
     editor->onEscapeKey = [this, safeThis = juce::Component::SafePointer<ValueField> (this)]
     {

@@ -10,12 +10,15 @@
 // curves drawn behind it at an adjustable opacity. It shares the piano roll's
 // Timeline, so zoom and grid are the same in both.
 //
-//   drag a node             move it (endpoints only move vertically)
+//   drag empty space        box-select nodes (Ctrl/Cmd adds to the selection)
+//   click / Ctrl-click      select a node / toggle it in the selection
+//   drag a node             move it, or the whole selection
 //   drag a segment handle   bend the segment
-//   drag empty space        draw: sets points on the grid (diagonal lines)
 //   shift + drag            draw steps on the grid
+//   alt + drag              draw lines through grid points
 //   double-click            add a node / delete a node
-//   right-click a node      delete it
+//   right-click, Delete     delete the node / the selection
+//   Ctrl+Z / Ctrl+Shift+Z   undo / redo (also buttons in the editor)
 //==============================================================================
 class CurveEditor : public juce::Component
 {
@@ -30,9 +33,20 @@ public:
 
     const Splish::Curve& activeCurve() const { return curves[(size_t) active]; }
 
+    // The primary selected node (the one the node fields edit), or -1.
     int getSelectedNode() const { return selected; }
     void setSelectedNodeX (double x);   // 0..1 of the clip
     void setSelectedNodeY (double y);   // 0..1 curve value
+
+    // Editing commands (also bound to keys)
+    void beginGesture();                // call before an edit from outside, e.g. a node field
+    void undo();
+    void redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    void resetActive();
+    void deleteSelection();
+    void selectAll();
 
     std::function<void (Splish::CurveId, const Splish::Curve&)> onCurveChanged;
     std::function<void()> onSelectionChanged;
@@ -44,6 +58,9 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    std::function<void()> onHistoryChanged;
 
 private:
     juce::Rectangle<float> plotArea() const;
@@ -62,6 +79,8 @@ private:
     void drawAt (double x, double y, bool steps);
     void commit();
     void select (int);
+    void clearSelection();
+    void notifyAll (const std::array<Splish::Curve, Splish::NumCurves>& before);
 
     Timeline& timeline;
     std::array<Splish::Curve, Splish::NumCurves> curves;
@@ -69,8 +88,19 @@ private:
     float overlayOpacity = 0.35f;
 
     int selected = -1;
-    enum class Drag { None, Node, Bend, Draw } drag = Drag::None;
+    std::vector<bool> selection;        // parallel to activeCurve().nodes
+    enum class Drag { None, Move, Bend, Draw, Marquee } drag = Drag::None;
     int dragIndex = -1;
+    bool drawSteps = false;
+    juce::Point<float> dragStart;
+    juce::Rectangle<float> marquee;
+    std::vector<Splish::CurveNode> moveOrigin;
+    std::vector<bool> moveOriginSel;
+    std::vector<bool> marqueeBase;
+
+    std::vector<std::array<Splish::Curve, Splish::NumCurves>> undoStack, redoStack;
+    std::array<Splish::Curve, Splish::NumCurves> gestureSnapshot;
+    bool gestureArmed = false;
     double bendStart = 0.0;
     double lastDrawX = -1.0, lastDrawY = 0.0;
 
