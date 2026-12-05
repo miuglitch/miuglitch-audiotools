@@ -22,6 +22,10 @@ int snapToScale (int pitch, int root, std::uint16_t mask);
 // Move by `steps` notes of the scale (negative = down). `pitch` should be in scale.
 int scaleStep (int pitch, int steps, int root, std::uint16_t mask);
 int scaleSize (std::uint16_t mask);
+// Signed number of scale steps from `from` to `to` (both snapped to the scale first).
+int scaleDistance (int from, int to, int root, std::uint16_t mask);
+// Moves a pitch by octaves into [lo, hi]; clamps when the range is under an octave.
+int foldIntoRange (int pitch, int lo, int hi);
 
 // Ableton naming: MIDI 60 = C3, MIDI 0 = C-2.
 std::string noteName (int pitch);

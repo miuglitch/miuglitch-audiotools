@@ -19,6 +19,7 @@ miuglitch_add_plugin(Splish
         source/ui/Theme.h
         source/ui/Theme.cpp
         source/ui/DragButton.h
+        source/ui/Widgets.h
         source/ui/Logo.h
         source/ui/Timeline.h
         source/ui/ValueField.cpp

@@ -262,6 +262,25 @@ static void testVelocity()
     for (auto& n : pat.notes) CHECK (n.velocity == 125);
 }
 
+static void testRangeAndFollow()
+{
+    SplishParams p;
+    p.noteCount = 16;
+    p.curves[Pitch] = Curve::line (curveY (Pitch, 0), curveY (Pitch, 127));
+    p.noteMin = 48; p.noteMax = 72;
+    auto pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.pitch >= 48 && n.pitch <= 72);
+
+    // key follow helpers: A minor, root A2 (57). G2 is one step down.
+    const auto am = scaleMask (1);
+    CHECK (scaleDistance (57, 55, 57, am) == -1);
+    CHECK (scaleDistance (57, 69, 57, am) == 7);
+    CHECK (scaleDistance (57, 56, 57, am) == -1);   // G#: snaps to G (tie goes down)
+    CHECK (scaleStep (60, -1, 57, am) == 59);       // C3 one step down in A minor: B2
+    CHECK (foldIntoRange (20, 24, 108) == 32);
+    CHECK (foldIntoRange (130, 24, 108) == 106);
+}
+
 static void testOverlapAndLength()
 {
     SplishParams p;
@@ -333,6 +352,7 @@ int main()
     testRootOffset();
     testArpBlend();
     testVelocity();
+    testRangeAndFollow();
     testOverlapAndLength();
     testCurve();
     testDeterminism();

@@ -60,6 +60,29 @@ int scaleSize (std::uint16_t mask)
     return n;
 }
 
+int scaleDistance (int from, int to, int root, std::uint16_t mask)
+{
+    if (mask == 0)
+        return to - from;
+    from = snapToScale (from, root, mask);
+    to = snapToScale (to, root, mask);
+    int n = 0;
+    if (to >= from) { for (int p = from + 1; p <= to; ++p) n += inScale (p, root, mask); }
+    else            { for (int p = to; p < from; ++p) n -= inScale (p, root, mask); }
+    return n;
+}
+
+int foldIntoRange (int pitch, int lo, int hi)
+{
+    lo = std::clamp (lo, 0, 127);
+    hi = std::clamp (hi, lo, 127);
+    if (hi - lo < 11)
+        return std::clamp (pitch, lo, hi);
+    while (pitch < lo) pitch += 12;
+    while (pitch > hi) pitch -= 12;
+    return pitch;
+}
+
 std::string noteName (int pitch)
 {
     static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };

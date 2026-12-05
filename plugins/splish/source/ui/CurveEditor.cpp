@@ -260,6 +260,9 @@ void CurveEditor::paint (juce::Graphics& g)
     drawGrid (grid.minor, gridMinor);
     drawGrid (grid.major, gridMajor);
 
+    if (active == Splish::Velocity)
+        paintVelocities (g);
+
     // other curves behind
     if (overlayOpacity > 0.001f)
         for (int i = 0; i < Splish::NumCurves; ++i)
@@ -328,6 +331,39 @@ void CurveEditor::paint (juce::Graphics& g)
     g.drawRect (getLocalBounds());
 }
 
+void CurveEditor::paintVelocities (juce::Graphics& g)
+{
+    if (pattern == nullptr || pattern->notes.empty())
+        return;
+    const auto a = plotArea();
+    const float maxH = a.getHeight() * 0.6f;
+    const int cols = juce::jmax (1, (int) a.getWidth());
+    std::vector<std::uint8_t> colMax ((size_t) cols, 0);
+    const double toX = 1.0 / pattern->clip.length;
+    for (const auto& n : pattern->notes)
+    {
+        const float x = xToScreen (n.start * toX) - a.getX();
+        if (x < 0.0f || x >= (float) cols) continue;
+        auto& m = colMax[(size_t) x];
+        m = std::max (m, n.velocity);
+    }
+    const bool sparse = pattern->notes.size() < (size_t) cols / 3;
+    for (int x = 0; x < cols; ++x)
+    {
+        const auto v = colMax[(size_t) x];
+        if (v == 0) continue;
+        const float h = maxH * v / 127.0f;
+        const float bx = a.getX() + (float) x;
+        g.setColour (white.withAlpha (0.18f));
+        g.fillRect (juce::Rectangle<float> (bx, a.getBottom() - h, sparse ? 2.0f : 1.0f, h));
+        if (sparse)
+        {
+            g.setColour (white.withAlpha (0.55f));
+            g.fillEllipse (bx - 1.5f, a.getBottom() - h - 2.5f, 5.0f, 5.0f);
+        }
+    }
+}
+
 //==============================================================================
 void CurveEditor::mouseMove (const juce::MouseEvent& e)
 {
@@ -345,6 +381,12 @@ void CurveEditor::mouseDown (const juce::MouseEvent& e)
     dragStart = e.position;
     const int node = hitNode (e.position);
     const bool additive = e.mods.isCommandDown() || e.mods.isCtrlDown();
+
+    if (e.mods.isMiddleButtonDown())
+    {
+        drag = Drag::Pan;
+        return;
+    }
 
     if (e.mods.isPopupMenu())
     {
@@ -485,6 +527,14 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
                 }
             if (onSelectionChanged) onSelectionChanged();
             repaint();
+            break;
+        }
+        case Drag::Pan:
+        {
+            const auto a = plotArea();
+            const float dx = e.position.x - dragStart.x;
+            dragStart = e.position;
+            timeline.scrollBy (-dx * (timeline.viewEnd - timeline.viewStart) / a.getWidth());
             break;
         }
         case Drag::None:

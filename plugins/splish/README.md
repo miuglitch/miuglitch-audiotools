@@ -25,7 +25,16 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - **Velocity** (velocity tab): a base velocity scattered like pitch, with
   up / down / bipolar, amount and chance.
 - **Seed / New seed**: the clip is baked; scatter and random arp only change when you roll a new seed.
-- MIDI input is ignored for now.
+- **MIDI in** (key follow): Off, Diatonic (an incoming key moves the pattern by
+  scale steps from the root, staying in the scale), Chromatic (semitones).
+  Last key held wins. RETRIGGER (orange) restarts the pattern on each key;
+  LATCH (teal) transposes it and keeps going. HOLD keeps it playing after
+  release; stop it by pressing the same key again, turning Hold off, or
+  stopping the host. The sustain pedal works as Hold. KEY VEL scales the
+  pattern's velocities by the incoming velocity.
+- **Note range** (bottom-left of the piano roll): every note is folded by
+  octaves into Lowest..Highest (default C0..C7), including key-follow output.
+- **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets.
 
 Every field: drag up/down, mouse wheel, click to type, or focus it and type /
 use the arrow keys. Shift = fine. Switching Sync/Time keeps the clip length
@@ -52,4 +61,7 @@ above the editor. The editor shares the piano roll's zoom and grid;
 the grid menu picks Auto (adapts to zoom) or a fixed division, including triplets.
 
 Piano roll: drag the ruler up/down to zoom, left/right to scroll, double-click
-the ruler to fit. Ctrl + wheel zooms, wheel scrolls.
+the ruler to fit. Ctrl + wheel zooms, wheel scrolls. Drag up/down on the keys
+to zoom vertically, wheel over the keys scrolls pitch, double-click the keys
+to fit. Middle-mouse drag pans (piano roll and curve editor). The velocity tab
+shows the notes' velocities in the lower 60% of the editor.

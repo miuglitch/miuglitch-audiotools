@@ -37,6 +37,12 @@ namespace SplishID
     inline const juce::String ArpType       = "arp_type";
     inline const juce::String Seed          = "seed";
     inline const juce::String SynthOn       = "synth_on";
+    inline const juce::String NoteMin       = "note_min";
+    inline const juce::String NoteMax       = "note_max";
+    inline const juce::String KeyFollow     = "key_follow";
+    inline const juce::String Retrigger     = "retrigger";
+    inline const juce::String Hold          = "hold";
+    inline const juce::String KeyVelocity   = "key_velocity";
 }
 
 class SplishAudioProcessor : public juce::AudioProcessor,
@@ -91,6 +97,10 @@ public:
 
     float getOverlayOpacity() const;
     void setOverlayOpacity (float);
+    static juce::File presetFolder();
+    bool savePreset (const juce::File&);
+    bool loadPreset (const juce::File&);
+
     int getGridChoice() const;
     void setGridChoice (int);
 
@@ -122,6 +132,8 @@ private:
         std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
         std::atomic<float>* velocity; std::atomic<float>* velocityDir; std::atomic<float>* velocityAmount;
         std::atomic<float>* velocityChance; std::atomic<float>* synthOn;
+        std::atomic<float>* noteMin; std::atomic<float>* noteMax; std::atomic<float>* keyFollow;
+        std::atomic<float>* retrigger; std::atomic<float>* hold; std::atomic<float>* keyVelocity;
     } raw {};
 
     mutable juce::CriticalSection curveLock;
@@ -150,6 +162,17 @@ private:
     std::int64_t timeModeStart = 0;         // sampleClock when play was pressed
     std::array<std::int64_t, 128> noteEnd {};   // sampleClock of pending note-off, -1 = idle
     std::atomic<double> playhead { -1.0 };
+    bool wasRunning = false;
+
+    // key follow (audio thread)
+    juce::MidiBuffer inputMidi;
+    std::array<int, 16> held {};
+    int numHeld = 0;
+    int currentKey = -1;
+    int currentKeyVelocity = 127;
+    bool gateOpen = false;
+    bool sustain = false;
+    std::int64_t gateStart = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplishAudioProcessor)
 };

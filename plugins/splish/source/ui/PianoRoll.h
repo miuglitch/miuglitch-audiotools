@@ -55,7 +55,12 @@ private:
     std::uint16_t scaleMask = 0;
     double playhead = -1.0;
 
-    enum class Drag { None, Ruler, Out } drag = Drag::None;
+    void setPitchView (double lo, double hi);
+
+    enum class Drag { None, Ruler, Out, Keys, Pan } drag = Drag::None;
+    bool manualPitchView = false;     // the user zoomed vertically: stop auto-fitting
+    double keysAnchor = 60.0;
+    float panAccum = 0.0f;
     juce::Point<float> lastDrag;
     double dragAnchor = 0.0;
 

@@ -10,6 +10,7 @@
 #include "PianoRoll.h"
 #include "CurveEditor.h"
 #include "DragButton.h"
+#include "Widgets.h"
 
 //==============================================================================
 // Layout:
@@ -37,6 +38,10 @@ private:
     void dragClipOut();
     void switchLengthMode (bool toTime);
     void updateHistoryButtons();
+    void setupCountField (ValueField&);
+    void refreshPresetList();
+    void savePreset();
+    void loadPresetFromFile();
 
     juce::TextButton& makeToggle (const juce::String& buttonText, juce::Colour accent);
     void bindToggle (juce::TextButton&, const juce::String& paramId);
@@ -55,12 +60,22 @@ private:
     ValueField syncLength { "Length" }, timeLength { "Length" }, noteCount { "Notes" }, maxNotes { "Max notes" };
     ValueField root { "Root" }, octaves { "Octaves" }, seed { "Seed" };
     ValueField scatterAmount { "Scatter amount" }, scatterChance { "Scatter chance" };
-    ValueField velBase { "Velocity" }, velAmount { "Vel. amount" }, velChance { "Vel. chance" };
+    ValueField velBase { "Velocity" }, velAmount { "Vel. scatter" }, velChance { "Vel. scatter chance" };
     ValueField overlay { "Overlay" }, nodePos { "Node position" }, nodeValue { "Node value" };
 
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
     juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {};
-    juce::TextButton *scUp {}, *scDown {}, *scBi {}, *newSeedBtn {};
+    juce::TextButton *scUp {}, *scDown {}, *scBi {};
+    DiceButton dice;
+    // key follow
+    juce::TextButton *kfOff {}, *kfDia {}, *kfChr {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};
+    // piano roll overlays
+    OverlayBox rangeBox, countBox;
+    ValueField noteMin { "Lowest" }, noteMax { "Highest" }, countOverlay { "Number of notes" };
+    // presets
+    juce::ComboBox presetBox;
+    juce::TextButton *saveBtn {}, *loadBtn {};
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::TextButton *velUp {}, *velDown {}, *velBi {};
     juce::TextButton *synthBtn {}, *undoBtn {}, *redoBtn {}, *resetBtn {}, *deleteBtn {};
     DragButton dragMidi;
@@ -75,7 +90,7 @@ private:
 
     std::shared_ptr<const Splish::Pattern> pattern;
     int seenVersion = -1;
-    juce::Rectangle<int> controlsPanel, curvePanel, topBar, subtitleArea, logoArea, titleArea;
+    juce::Rectangle<int> controlsPanel, curvePanel, topBar, logoArea, titleArea;
     juce::TooltipWindow tooltips { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplishAudioProcessorEditor)

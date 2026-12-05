@@ -111,23 +111,25 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
 
     // ---- notes
     bindField (noteCount, SplishID::NoteCount);
-    noteCount.setMode (ValueField::Mode::Log);
-    noteCount.toText = [this] (double v)
+    setupCountField (noteCount);
+    addAndMakeVisible (countBox);
+    countBox.addAndMakeVisible (countOverlay);
+    bindField (countOverlay, SplishID::NoteCount);
+    setupCountField (countOverlay);
+
+    // note range of the whole plugin, on the piano roll
+    addAndMakeVisible (rangeBox);
+    for (auto* f : { &noteMin, &noteMax })
     {
-        auto params = proc.snapshotParams();
-        if (params.lengthMode == LengthMode::Time)
-            return withThousands (juce::jmin ((int) v, params.maxNotes));
-        params.noteCount = (int) v;
-        const auto c = resolveClip (params, proc.getHostInfo());
-        return withThousands (c.count) + "  (" + juce::String (c.division) + ")";
-    };
-    noteCount.stepper = nullptr;
-    noteCount.fromText = [] (const juce::String& t) -> std::optional<double>
-    {
-        auto s = t.removeCharacters (" ,.");
-        if (! s.containsAnyOf ("0123456789")) return std::nullopt;
-        return s.getDoubleValue();
-    };
+        rangeBox.addAndMakeVisible (*f);
+        f->setLinearPixels (900.0);
+        f->toText = [] (double v) { return juce::String (noteName ((int) v)); };
+        f->fromText = parseNote;
+    }
+    bindField (noteMin, SplishID::NoteMin);
+    bindField (noteMax, SplishID::NoteMax);
+    noteMin.setTooltip ("Lowest note Splish will output (notes fold by octaves into the range)");
+    noteMax.setTooltip ("Highest note Splish will output");
 
     tripBtn = &makeToggle ("T", blue);
     dotBtn = &makeToggle ("D", blue);
@@ -165,10 +167,61 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     // ---- seed
     bindField (seed, SplishID::Seed);
     seed.stepper = [] (double v, int steps) { return v + steps; };
-    newSeedBtn = &makeToggle ("NEW SEED", orange);
-    newSeedBtn->setClickingTogglesState (false);
-    newSeedBtn->onClick = [this] { proc.randomiseSeed(); };
-    newSeedBtn->setTooltip ("Roll a new random seed for scatter and random arp");
+    addAndMakeVisible (dice);
+    dice.onClick = [this] { proc.randomiseSeed(); };
+
+    // ---- presets
+    addAndMakeVisible (presetBox);
+    refreshPresetList();
+    presetBox.onChange = [this]
+    {
+        const auto name = presetBox.getText();
+        const auto file = SplishAudioProcessor::presetFolder().getChildFile (name + ".splish");
+        if (file.existsAsFile())
+            proc.loadPreset (file);
+    };
+    saveBtn = &makeToggle ("SAVE", orange);
+    loadBtn = &makeToggle ("LOAD", orange);
+    saveBtn->setClickingTogglesState (false);
+    loadBtn->setClickingTogglesState (false);
+    saveBtn->onClick = [this] { savePreset(); };
+    loadBtn->onClick = [this] { loadPresetFromFile(); };
+    saveBtn->setTooltip ("Save the current settings as a preset");
+    loadBtn->setTooltip ("Load a preset file");
+
+    // ---- MIDI key follow
+    kfOff = &makeToggle ("OFF", blue);
+    kfDia = &makeToggle ("DIATONIC", blue);
+    kfChr = &makeToggle ("CHROMATIC", blue);
+    bindChoiceButtons ({ kfOff, kfDia, kfChr }, SplishID::KeyFollow);
+    kfDia->setTooltip ("Incoming MIDI moves the pattern by scale steps from the root, staying in the scale");
+    kfChr->setTooltip ("Incoming MIDI transposes the pattern by semitones from the root");
+
+    retrigBtn = &makeToggle ("LATCH", teal);
+    {
+        auto* param = proc.apvts.getParameter (SplishID::Retrigger);
+        auto att = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
+        {
+            const bool retrig = v > 0.5f;
+            retrigBtn->setButtonText (retrig ? "RETRIGGER" : "LATCH");
+            retrigBtn->setColour (juce::TextButton::buttonOnColourId, retrig ? orange : teal);
+            retrigBtn->setToggleState (true, juce::dontSendNotification);
+            retrigBtn->repaint();
+        });
+        auto* rawAtt = att.get();
+        retrigBtn->setClickingTogglesState (false);
+        retrigBtn->onClick = [rawAtt, param] { rawAtt->setValueAsCompleteGesture (param->getValue() > 0.5f ? 0.0f : 1.0f); };
+        rawAtt->sendInitialUpdate();
+        paramAttachments.push_back (std::move (att));
+    }
+    retrigBtn->setTooltip ("Retrigger: a new key restarts the pattern. Latch: a new key transposes it and it keeps going");
+
+    holdBtn = &makeToggle ("HOLD", teal);
+    bindToggle (*holdBtn, SplishID::Hold);
+    holdBtn->setTooltip ("Keep playing after the key is released. Stop it by pressing the same key again, turning Hold off or stopping the host. The sustain pedal works as Hold too");
+    keyVelBtn = &makeToggle ("KEY VEL", blue);
+    bindToggle (*keyVelBtn, SplishID::KeyVelocity);
+    keyVelBtn->setTooltip ("Incoming velocity scales the pattern's velocities");
 
     synthBtn = &makeToggle ("SYNTH", teal);
     bindToggle (*synthBtn, SplishID::SynthOn);
@@ -441,7 +494,7 @@ void SplishAudioProcessorEditor::refreshFromPattern()
         const double beats = syncLengthBeats (params.syncLengthIndex, host.beatsPerBar);
         const int cap = params.maxNotes;
         const bool trip = params.triplets, dot = params.dotted;
-        noteCount.stepper = [this, beats, cap, trip, dot] (double v, int steps)
+        auto stepper = [this, beats, cap, trip, dot] (double v, int steps)
         {
             const auto opts = syncCountOptions (beats, trip, dot, cap);
             if (opts.empty()) return v;
@@ -453,11 +506,81 @@ void SplishAudioProcessorEditor::refreshFromPattern()
                 if (opts[(size_t) i].count == current) idx = i;
             return (double) opts[(size_t) juce::jlimit (0, (int) opts.size() - 1, idx + steps)].count;
         };
+        noteCount.stepper = stepper;
+        countOverlay.stepper = stepper;
     }
     else
+    {
         noteCount.stepper = nullptr;
+        countOverlay.stepper = nullptr;
+    }
     noteCount.repaint();
+    countOverlay.repaint();
+    curveEditor.setPattern (pattern);
     updateVisibility();
+}
+
+void SplishAudioProcessorEditor::setupCountField (ValueField& f)
+{
+    f.setMode (ValueField::Mode::Log);
+    f.toText = [this] (double v)
+    {
+        auto params = proc.snapshotParams();
+        if (params.lengthMode == LengthMode::Time)
+            return withThousands (juce::jmin ((int) v, params.maxNotes));
+        params.noteCount = (int) v;
+        const auto c = resolveClip (params, proc.getHostInfo());
+        return withThousands (c.count) + "  (" + juce::String (c.division) + ")";
+    };
+    f.stepper = nullptr;
+    f.fromText = [] (const juce::String& t) -> std::optional<double>
+    {
+        auto s2 = t.removeCharacters (" ,.");
+        if (! s2.containsAnyOf ("0123456789")) return std::nullopt;
+        return s2.getDoubleValue();
+    };
+}
+
+void SplishAudioProcessorEditor::refreshPresetList()
+{
+    presetBox.clear (juce::dontSendNotification);
+    int id = 1;
+    for (const auto& f : SplishAudioProcessor::presetFolder().findChildFiles (juce::File::findFiles, false, "*.splish"))
+        presetBox.addItem (f.getFileNameWithoutExtension(), id++);
+    presetBox.setTextWhenNothingSelected ("Presets");
+    presetBox.setTextWhenNoChoicesAvailable ("No presets yet");
+}
+
+void SplishAudioProcessorEditor::savePreset()
+{
+    auto folder = SplishAudioProcessor::presetFolder();
+    folder.createDirectory();
+    chooser = std::make_unique<juce::FileChooser> ("Save Splish preset", folder.getChildFile ("New preset.splish"), "*.splish");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto file = fc.getResult();
+                              if (file == juce::File()) return;
+                              file = file.withFileExtension ("splish");
+                              if (proc.savePreset (file))
+                              {
+                                  refreshPresetList();
+                                  presetBox.setText (file.getFileNameWithoutExtension(), juce::dontSendNotification);
+                              }
+                          });
+}
+
+void SplishAudioProcessorEditor::loadPresetFromFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Load Splish preset", SplishAudioProcessor::presetFolder(), "*.splish");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto file = fc.getResult();
+                              if (file.existsAsFile() && proc.loadPreset (file))
+                                  presetBox.setText (file.getFileNameWithoutExtension(), juce::dontSendNotification);
+                          });
 }
 
 void SplishAudioProcessorEditor::updateHistoryButtons()
@@ -539,16 +662,12 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
         g.setGradientFill (juce::ColourGradient (teal, b.getX(), b.getY(), blue, b.getRight(), b.getBottom(), false));
         g.fillPath (p);
     }
-    g.setColour (textDim);
-    g.setFont (font (12.0f));
-    g.drawText ("procedural MIDI clips", subtitleArea, juce::Justification::centredLeft);
-
     // section labels in the controls panel
     g.setFont (font (13.0f, true));
-    const int rowH = (controlsPanel.getHeight() - 20) / 4;
-    const char* names[] = { "LENGTH", "NOTES", "KEY", "ARP" };
-    const juce::Colour cols[] = { orange, blue, teal, pink };
-    for (int i = 0; i < 4; ++i)
+    const int rowH = (controlsPanel.getHeight() - 20) / 5;
+    const char* names[] = { "LENGTH", "NOTES", "KEY", "ARP", "MIDI IN" };
+    const juce::Colour cols[] = { orange, blue, teal, pink, purple };
+    for (int i = 0; i < 5; ++i)
     {
         auto r = juce::Rectangle<int> (controlsPanel.getX() + 12, controlsPanel.getY() + 10 + i * rowH, 70, rowH);
         g.setColour (cols[i]);
@@ -564,19 +683,23 @@ void SplishAudioProcessorEditor::resized()
     topBar = r.removeFromTop (56);
     {
         auto t = topBar.reduced (12, 8);
-        newSeedBtn->setBounds (t.removeFromRight (100));
-        t.removeFromRight (8);
-        seed.setBounds (t.removeFromRight (150));
-        t.removeFromRight (8);
-        synthBtn->setBounds (t.removeFromRight (80));
+        dice.setBounds (t.removeFromRight (40));
+        t.removeFromRight (6);
+        seed.setBounds (t.removeFromRight (90));
+        t.removeFromRight (12);
+        synthBtn->setBounds (t.removeFromRight (76));
 
         logoArea = t.removeFromLeft (96).withSizeKeepingCentre (96, 22);
         t.removeFromLeft (14);
         titleArea = t.removeFromLeft (124);
         t.removeFromLeft (14);
-        dragMidi.setBounds (t.removeFromLeft (200));
-        t.removeFromLeft (16);
-        subtitleArea = t.removeFromLeft (200);
+        dragMidi.setBounds (t.removeFromLeft (130).reduced (0, 2));
+        t.removeFromLeft (24);
+        presetBox.setBounds (t.removeFromLeft (220).reduced (0, 4));
+        t.removeFromLeft (6);
+        saveBtn->setBounds (t.removeFromLeft (60).reduced (0, 4));
+        t.removeFromLeft (6);
+        loadBtn->setBounds (t.removeFromLeft (60).reduced (0, 4));
     }
 
     r.reduce (8, 0);
@@ -586,6 +709,19 @@ void SplishAudioProcessorEditor::resized()
     r.removeFromBottom (8);
     r.removeFromTop (8);
     pianoRoll.setBounds (r);
+    {
+        // overlays in the piano roll's bottom corners
+        const int h = 46;
+        auto pr = r.reduced (8).withTrimmedLeft (PianoRoll::keyboardWidth);
+        auto bottomRow = pr.removeFromBottom (h);
+        rangeBox.setBounds (bottomRow.removeFromLeft (196));
+        countBox.setBounds (bottomRow.removeFromRight (190));
+        auto rb = rangeBox.getLocalBounds().reduced (6);
+        noteMin.setBounds (rb.removeFromLeft ((rb.getWidth() - 6) / 2));
+        rb.removeFromLeft (6);
+        noteMax.setBounds (rb);
+        countOverlay.setBounds (countBox.getLocalBounds().reduced (6));
+    }
 
     controlsPanel = bottom.removeFromLeft (juce::jlimit (440, 560, getWidth() / 3));
     bottom.removeFromLeft (8);
@@ -594,7 +730,7 @@ void SplishAudioProcessorEditor::resized()
     // controls
     {
         auto c = controlsPanel.reduced (12, 10);
-        const int rowH = c.getHeight() / 4;
+        const int rowH = c.getHeight() / 5;
         const int fieldH = juce::jmin (42, rowH - 8);
         auto row = [&] { auto x = c.removeFromTop (rowH).withSizeKeepingCentre (c.getWidth(), fieldH); x.removeFromLeft (80); return x; };
 
@@ -632,6 +768,14 @@ void SplishAudioProcessorEditor::resized()
         octaves.setBounds (ar.removeFromLeft (w - 20));
         ar.removeFromLeft (8);
         arpTypeBox.setBounds (ar);
+
+        auto mr = row();
+        const int bw = (mr.getWidth() - 5 * 4) / 6;
+        for (auto* b : { kfOff, kfDia, kfChr, retrigBtn, holdBtn, keyVelBtn })
+        {
+            b->setBounds (mr.removeFromLeft (b == kfDia || b == kfChr || b == retrigBtn ? bw + 10 : bw - 10));
+            mr.removeFromLeft (4);
+        }
     }
 
     // curves

@@ -57,6 +57,10 @@ struct SplishParams
     bool scaleEnabled = false;
     int scaleIndex = 0;
 
+    // Every generated note is folded by octaves into this range.
+    int noteMin = 24;           // C0
+    int noteMax = 108;          // C7
+
     // Scatter
     ScatterDir scatterDir = ScatterDir::Bipolar;
     int scatterAmount = 12;     // semitones, 0..48

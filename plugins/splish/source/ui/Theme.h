@@ -8,13 +8,13 @@
 namespace SplishTheme
 {
     inline const juce::Colour bg        { 0xff1c1d20 };
-    inline const juce::Colour panel     { 0xff25272b };
-    inline const juce::Colour panelHi   { 0xff2e3035 };
+    inline const juce::Colour panel     { 0xff181d20 };   // top bar + bottom panels: darker, hint of teal
+    inline const juce::Colour panelHi   { 0xff252b2f };
     inline const juce::Colour line      { 0xff3a3d43 };
     inline const juce::Colour gridMajor { 0xff44474e };
     inline const juce::Colour gridMinor { 0xff2f3237 };
-    inline const juce::Colour text      { 0xffd8d9dc };
-    inline const juce::Colour textDim   { 0xff8a8d93 };
+    inline const juce::Colour text      { 0xfff2f4f5 };
+    inline const juce::Colour textDim   { 0xffb4b9be };
 
     inline const juce::Colour orange    { 0xffff8a1f };
     inline const juce::Colour blue      { 0xff3da5ff };

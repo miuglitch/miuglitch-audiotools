@@ -106,6 +106,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     integer (SplishID::Seed, "Seed", 1, 999999, (int) d.seed);
     toggle (SplishID::SynthOn, "Preview Synth", true);
 
+    integer (SplishID::NoteMin, "Lowest Note", 0, 127, d.noteMin);
+    integer (SplishID::NoteMax, "Highest Note", 0, 127, d.noteMax);
+
+    choice (SplishID::KeyFollow, "Key Follow", { "Off", "Diatonic", "Chromatic" }, 0);
+    toggle (SplishID::Retrigger, "Retrigger", false);   // off = Latch
+    toggle (SplishID::Hold, "Hold", false);
+    toggle (SplishID::KeyVelocity, "Key Velocity", false);
+
     return { p.begin(), p.end() };
 }
 
@@ -126,7 +134,9 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
             get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed),
             get (SplishID::Velocity), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
-            get (SplishID::VelocityChance), get (SplishID::SynthOn) };
+            get (SplishID::VelocityChance), get (SplishID::SynthOn),
+            get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
+            get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity) };
 
     noteEnd.fill (-1);
     startThread (juce::Thread::Priority::low);
@@ -169,6 +179,8 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.velocityDir     = (ScatterDir) (int) raw.velocityDir->load();
     p.velocityAmount  = (int) raw.velocityAmount->load();
     p.velocityChance  = raw.velocityChance->load() / 100.0;
+    p.noteMin         = (int) raw.noteMin->load();
+    p.noteMax         = juce::jmax (p.noteMin, (int) raw.noteMax->load());
     {
         const juce::ScopedLock sl (curveLock);
         p.curves = curves;
@@ -223,6 +235,34 @@ void SplishAudioProcessor::setOverlayOpacity (float v)
     apvts.state.setProperty (kOverlayProp, juce::jlimit (0.0f, 1.0f, v), nullptr);
 }
 
+juce::File SplishAudioProcessor::presetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+               .getChildFile ("MIUGLITCH").getChildFile ("Splish").getChildFile ("Presets");
+}
+
+bool SplishAudioProcessor::savePreset (const juce::File& file)
+{
+    juce::MemoryBlock mb;
+    getStateInformation (mb);
+    auto xml = getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    if (xml == nullptr)
+        return false;
+    file.getParentDirectory().createDirectory();
+    return xml->writeTo (file);
+}
+
+bool SplishAudioProcessor::loadPreset (const juce::File& file)
+{
+    auto xml = juce::parseXML (file);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return false;
+    juce::MemoryBlock mb;
+    copyXmlToBinary (*xml, mb);
+    setStateInformation (mb.getData(), (int) mb.getSize());
+    return true;
+}
+
 int SplishAudioProcessor::getGridChoice() const
 {
     return (int) apvts.state.getProperty (kGridProp, 0);
@@ -272,7 +312,13 @@ void SplishAudioProcessor::prepareToPlay (double sr, int)
     sampleClock = 0;
     noteEnd.fill (-1);
     wasPlaying = false;
+    wasRunning = false;
+    gateOpen = false;
+    numHeld = 0;
+    currentKey = -1;
+    sustain = false;
     voices = {};
+    inputMidi.ensureSize (2048);
 }
 
 void SplishAudioProcessor::renderSynth (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi)
@@ -349,6 +395,7 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
+    inputMidi.swapWith (midi);   // keep the input for key follow, output starts empty
     midi.clear();
 
     // pick up a new pattern without ever blocking
@@ -380,32 +427,118 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
 
     const bool isPlaying = pos && pos->getIsPlaying();
-    if (! isPlaying)
-    {
-        if (wasPlaying)
-            stopAllNotes (midi, 0);
-        wasPlaying = false;
-        playhead = -1.0;
-        sampleClock += numSamples;
-        renderSynth (buffer, midi);
-        return;
-    }
-    if (! wasPlaying)
+    const int follow = (int) raw.keyFollow->load();     // 0 off, 1 diatonic, 2 chromatic
+    const bool hostStopped = wasPlaying && ! isPlaying;
+    if (! wasPlaying && isPlaying)
         timeModeStart = sampleClock;
-    wasPlaying = true;
+    wasPlaying = isPlaying;
 
-    if (playing != nullptr && ! playing->notes.empty())
+    // ---- MIDI input: key follow, hold, sustain
+    if (follow == 0)
     {
+        gateOpen = false;
+        numHeld = 0;
+        currentKey = -1;
+    }
+    else
+    {
+        const bool hold = raw.hold->load() > 0.5f;
+        const bool retrigger = raw.retrigger->load() > 0.5f;
+        for (const auto meta : inputMidi)
+        {
+            const auto m = meta.getMessage();
+            if (m.isNoteOn())
+            {
+                const int k = m.getNoteNumber();
+                if ((hold || sustain) && numHeld == 0 && gateOpen && k == currentKey)
+                {
+                    gateOpen = false;   // tap the same key again to stop a held pattern
+                    currentKey = -1;
+                    continue;
+                }
+                if (numHeld < (int) held.size())
+                    held[(size_t) numHeld++] = k;
+                const bool restart = retrigger || ! gateOpen;
+                currentKey = k;
+                currentKeyVelocity = m.getVelocity();
+                if (restart)
+                {
+                    gateStart = sampleClock + meta.samplePosition;
+                    stopAllNotes (midi, juce::jlimit (0, numSamples - 1, meta.samplePosition));
+                }
+                gateOpen = true;
+            }
+            else if (m.isNoteOff())
+            {
+                const int k = m.getNoteNumber();
+                for (int i = 0; i < numHeld; ++i)
+                    if (held[(size_t) i] == k)
+                    {
+                        for (int j = i; j < numHeld - 1; ++j) held[(size_t) j] = held[(size_t) j + 1];
+                        --numHeld;
+                        break;
+                    }
+                if (numHeld > 0)
+                    currentKey = held[(size_t) numHeld - 1];   // last pressed key still down wins
+                else if (! hold && ! sustain)
+                    gateOpen = false;
+            }
+            else if (m.isSustainPedalOn())
+                sustain = true;
+            else if (m.isSustainPedalOff())
+            {
+                sustain = false;
+                if (numHeld == 0 && ! hold)
+                    gateOpen = false;
+            }
+        }
+        // Hold switched off, or the host stopped: release a held pattern
+        if (numHeld == 0 && ! sustain && (! hold || hostStopped))
+            gateOpen = false;
+    }
+
+    const bool run = follow == 0 ? isPlaying : gateOpen;
+    if (! run)
+    {
+        if (wasRunning)
+            stopAllNotes (midi, 0);
+        wasRunning = false;
+        playhead = -1.0;
+    }
+    else if (playing != nullptr && ! playing->notes.empty())
+    {
+        wasRunning = true;
         const auto& clip = playing->clip;
         const auto& notes = playing->notes;
         const double L = juce::jmax (clip.length, 1e-9);
         const double samplesPerUnit = clip.beats ? 60.0 / bpm * sampleRate : sampleRate;
 
+        // where in the clip this block starts
         double startU;
-        if (clip.beats)
+        const bool ownClock = follow != 0 && (raw.retrigger->load() > 0.5f || ! isPlaying);
+        if (ownClock)
+            startU = (double) (sampleClock - gateStart) / samplesPerUnit;
+        else if (clip.beats)
             startU = pos->getPpqPosition().orFallback ((double) (sampleClock - timeModeStart) / samplesPerUnit);
         else
             startU = (double) (sampleClock - timeModeStart) / sampleRate;
+
+        // key follow transposition
+        const bool scaleOn = raw.scaleOn->load() > 0.5f;
+        const int root = (int) raw.root->load();
+        const std::uint16_t mask = scaleOn ? Splish::scaleMask ((int) raw.scale->load()) : (std::uint16_t) 0;
+        const int lo = (int) raw.noteMin->load(), hi = (int) raw.noteMax->load();
+        int steps = 0;
+        if (follow != 0 && currentKey >= 0)
+            steps = (follow == 1 && scaleOn) ? Splish::scaleDistance (root, currentKey, root, mask) : currentKey - root;
+        const bool diatonic = follow == 1 && scaleOn;
+        const bool keyVel = follow != 0 && raw.keyVelocity->load() > 0.5f;
+        auto outPitch = [&] (int p)
+        {
+            if (steps == 0) return p;
+            p = diatonic ? Splish::scaleStep (p, steps, root, mask) : p + steps;
+            return Splish::foldIntoRange (p, lo, hi);
+        };
 
         double a = std::fmod (startU, L);
         if (a < 0.0) a += L;
@@ -422,11 +555,15 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             for (; it != notes.end() && it->start < segEnd && emitted < kMaxEventsPerBlock; ++it, ++emitted)
             {
                 const int off = juce::jlimit (0, numSamples - 1, (int) ((offsetU + it->start - a) * samplesPerUnit));
-                auto& end = noteEnd[it->pitch];
+                const int pitch = outPitch (it->pitch);
+                int vel = it->velocity;
+                if (keyVel)
+                    vel = juce::jmax (1, vel * currentKeyVelocity / 127);
+                auto& end = noteEnd[(size_t) pitch];
                 if (end >= 0)
-                    midi.addEvent (juce::MidiMessage::noteOff (1, it->pitch),
+                    midi.addEvent (juce::MidiMessage::noteOff (1, pitch),
                                    juce::jlimit (0, off, (int) (end - sampleClock)));
-                midi.addEvent (juce::MidiMessage::noteOn (1, it->pitch, (juce::uint8) it->velocity), off);
+                midi.addEvent (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) vel), off);
                 end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (it->length * samplesPerUnit));
             }
             const double used = segEnd - a;

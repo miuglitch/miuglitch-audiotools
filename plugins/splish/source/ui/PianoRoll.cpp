@@ -42,8 +42,23 @@ void PianoRoll::setPlayhead (double f)
     }
 }
 
+void PianoRoll::setPitchView (double lo, double hi)
+{
+    const double span = juce::jlimit (6.0, 127.0, hi - lo);
+    lo = juce::jlimit (0.0, 127.0 - span, lo);
+    lowPitch = (int) std::round (lo);
+    highPitch = juce::jmin (127, (int) std::round (lo + span));
+    buildRows();
+    repaint();
+}
+
 void PianoRoll::fitPitch()
 {
+    if (manualPitchView)
+    {
+        buildRows();
+        return;
+    }
     int lo = 127, hi = 0;
     if (pattern != nullptr)
         for (const auto& n : pattern->notes)
@@ -270,7 +285,9 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
 //==============================================================================
 void PianoRoll::mouseMove (const juce::MouseEvent& e)
 {
-    if (e.y < rulerHeight && e.x >= keyboardWidth)
+    if (e.x < keyboardWidth && e.y >= rulerHeight)
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    else if (e.y < rulerHeight && e.x >= keyboardWidth)
         setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);
     else if (noteArea().contains (e.getPosition()))
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
@@ -281,7 +298,16 @@ void PianoRoll::mouseMove (const juce::MouseEvent& e)
 void PianoRoll::mouseDown (const juce::MouseEvent& e)
 {
     lastDrag = e.position;
-    if (e.y < rulerHeight && e.x >= keyboardWidth)
+    if (e.mods.isMiddleButtonDown())
+        drag = Drag::Pan;
+    else if (e.x < keyboardWidth && e.y >= rulerHeight)
+    {
+        drag = Drag::Keys;
+        const auto a = noteArea();
+        const double f = juce::jlimit (0.0, 1.0, (double) (e.position.y - a.getY()) / a.getHeight());
+        keysAnchor = highPitch - f * (highPitch - lowPitch);
+    }
+    else if (e.y < rulerHeight && e.x >= keyboardWidth)
     {
         drag = Drag::Ruler;
         dragAnchor = timeline.toU (e.position.x - keyboardWidth, (float) noteArea().getWidth());
@@ -309,6 +335,35 @@ void PianoRoll::mouseDrag (const juce::MouseEvent& e)
             dragAnchor = timeline.toU (e.position.x - keyboardWidth, w);
         }
     }
+    else if (drag == Drag::Keys)
+    {
+        // drag up/down on the keys zooms vertically around the mouse
+        const float dy = e.position.y - lastDrag.y;
+        lastDrag = e.position;
+        const double span = highPitch - lowPitch;
+        const double ns = juce::jlimit (6.0, 127.0, span * std::exp (dy * 0.01));
+        const double f = span > 0 ? (keysAnchor - lowPitch) / span : 0.5;
+        manualPitchView = true;
+        setPitchView (keysAnchor - f * ns, keysAnchor - f * ns + ns);
+    }
+    else if (drag == Drag::Pan)
+    {
+        const auto d = e.position - lastDrag;
+        lastDrag = e.position;
+        const auto a = noteArea();
+        timeline.scrollBy (-d.x * (timeline.viewEnd - timeline.viewStart) / a.getWidth());
+        if (std::abs (d.y) > 0.0f)
+        {
+            panAccum += d.y * (float) (highPitch - lowPitch) / (float) a.getHeight();
+            const int st = (int) panAccum;
+            if (st != 0)
+            {
+                panAccum -= (float) st;
+                manualPitchView = true;
+                setPitchView (lowPitch + st, highPitch + st);
+            }
+        }
+    }
     else if (drag == Drag::Out && e.getDistanceFromDragStart() > 6)
     {
         drag = Drag::None;
@@ -326,12 +381,26 @@ void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (e.y < rulerHeight)
         timeline.fit();
+    else if (e.x < keyboardWidth)
+    {
+        manualPitchView = false;    // double-click the keys: fit to the notes again
+        fitPitch();
+        repaint();
+    }
 }
 
 void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wh)
 {
     const float w = (float) noteArea().getWidth();
     const float dy = wh.isReversed ? -wh.deltaY : wh.deltaY;
+    if (e.x < keyboardWidth)
+    {
+        // wheel over the keys scrolls the pitches
+        const int st = dy > 0 ? 2 : -2;
+        manualPitchView = true;
+        setPitchView (lowPitch + st, highPitch + st);
+        return;
+    }
     if (e.mods.isCommandDown() || e.mods.isCtrlDown())
         timeline.zoomAround (timeline.toU (e.position.x - keyboardWidth, w), std::exp (-dy * 1.5));
     else

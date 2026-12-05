@@ -23,25 +23,22 @@ public:
     {
         using namespace SplishTheme;
         auto r = getLocalBounds().toFloat().reduced (1.0f);
-        juce::ColourGradient grad (pink, r.getX(), r.getY(), orange, r.getRight(), r.getBottom(), false);
-        g.setGradientFill (grad);
-        g.fillRoundedRectangle (r, 6.0f);
         if (isMouseOverOrDragging())
         {
-            g.setColour (white.withAlpha (isMouseButtonDown() ? 0.25f : 0.12f));
-            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (orange.withAlpha (isMouseButtonDown() ? 0.25f : 0.12f));
+            g.fillRoundedRectangle (r, 5.0f);
         }
+        g.setColour (orange);
+        g.drawRoundedRectangle (r, 5.0f, 1.6f);
 
         // grip dots
-        g.setColour (black.withAlpha (0.55f));
-        const float gx = r.getX() + 14.0f, cy = r.getCentreY();
+        const float gx = r.getX() + 12.0f, cy = r.getCentreY();
         for (int i = -1; i <= 1; ++i)
             for (int j = 0; j < 2; ++j)
-                g.fillEllipse (gx + j * 6.0f - 2.0f, cy + i * 6.0f - 2.0f, 4.0f, 4.0f);
+                g.fillEllipse (gx + j * 5.0f - 1.5f, cy + i * 5.0f - 1.5f, 3.0f, 3.0f);
 
-        g.setColour (black);
-        g.setFont (font (juce::jmin (20.0f, r.getHeight() * 0.5f), true));
-        g.drawText ("DRAG MIDI", r.withTrimmedLeft (22.0f), juce::Justification::centred);
+        g.setFont (font (juce::jmin (17.0f, r.getHeight() * 0.5f), true));
+        g.drawText ("DRAG MIDI", r.withTrimmedLeft (18.0f), juce::Justification::centred);
     }
 
     void mouseDrag (const juce::MouseEvent& e) override

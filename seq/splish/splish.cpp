@@ -322,6 +322,10 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (pitch, useScale, root, mask), vel });
     }
 
+    // Note range: fold by octaves (keeps the pitch class, so the scale holds)
+    for (auto& e : out.notes)
+        e.pitch = (std::uint8_t) foldIntoRange (e.pitch, p.noteMin, p.noteMax);
+
     // Order, then stop notes of the same pitch from overlapping (MIDI can't
     // hold two of the same key): the earlier one ends where the next starts.
     std::stable_sort (out.notes.begin(), out.notes.end(), [] (const NoteEvent& a, const NoteEvent& b)

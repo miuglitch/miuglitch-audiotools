@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include <memory>
 
 #include "seq/splish/splish.h"
 #include "Timeline.h"
@@ -30,6 +31,8 @@ public:
     void setActive (Splish::CurveId);
     Splish::CurveId getActive() const { return active; }
     void setOverlayOpacity (float);
+    // Notes to show behind the velocity curve (lower 60% of the panel).
+    void setPattern (std::shared_ptr<const Splish::Pattern> p) { pattern = std::move (p); repaint(); }
 
     const Splish::Curve& activeCurve() const { return curves[(size_t) active]; }
 
@@ -82,14 +85,17 @@ private:
     void clearSelection();
     void notifyAll (const std::array<Splish::Curve, Splish::NumCurves>& before);
 
+    void paintVelocities (juce::Graphics&);
+
     Timeline& timeline;
+    std::shared_ptr<const Splish::Pattern> pattern;
     std::array<Splish::Curve, Splish::NumCurves> curves;
     Splish::CurveId active = Splish::Distribution;
     float overlayOpacity = 0.35f;
 
     int selected = -1;
     std::vector<bool> selection;        // parallel to activeCurve().nodes
-    enum class Drag { None, Move, Bend, Draw, Marquee } drag = Drag::None;
+    enum class Drag { None, Move, Bend, Draw, Marquee, Pan } drag = Drag::None;
     int dragIndex = -1;
     bool drawSteps = false;
     juce::Point<float> dragStart;
