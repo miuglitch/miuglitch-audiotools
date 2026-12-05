@@ -81,6 +81,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
                                                               juce::AudioParameterFloatAttributes().withLabel ("ms")));
 
     integer (SplishID::NoteCount, "Notes", 1, kMaxNotes, d.noteCount);
+    integer (SplishID::MaxNotes, "Max Notes", 1, kMaxNotes, d.maxNotes);
     toggle (SplishID::Triplets, "Triplets", d.triplets);
     toggle (SplishID::Dotted, "Dotted", d.dotted);
 
@@ -137,7 +138,7 @@ SplishAudioProcessor::SplishAudioProcessor()
     };
     raw = { get (SplishID::LengthMode), get (SplishID::SyncLength), get (SplishID::TimeLength),
             get (SplishID::NoteCount), get (SplishID::Triplets), get (SplishID::Dotted),
-            get (SplishID::Root), get (SplishID::ScaleOn),
+            get (SplishID::MaxNotes), get (SplishID::Root), get (SplishID::ScaleOn),
             get (SplishID::Scale), get (SplishID::ScatterDir), get (SplishID::ScatterAmount),
             get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
             get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed),
@@ -173,6 +174,7 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.noteCount       = (int) raw.noteCount->load();
     p.triplets        = raw.triplets->load() > 0.5f;
     p.dotted          = raw.dotted->load() > 0.5f;
+    p.maxNotes        = (int) raw.maxNotes->load();
     p.rootNote        = (int) raw.root->load();
     p.scaleEnabled    = raw.scaleOn->load() > 0.5f;
     p.scaleIndex      = (int) raw.scale->load();
@@ -270,6 +272,27 @@ bool SplishAudioProcessor::loadPreset (const juce::File& file)
     copyXmlToBinary (*xml, mb);
     setStateInformation (mb.getData(), (int) mb.getSize());
     return true;
+}
+
+// Settings shared by every Splish instance (visual style), next to the presets.
+static juce::PropertiesFile& globalSettings()
+{
+    static juce::PropertiesFile file (SplishAudioProcessor::presetFolder().getParentDirectory().getChildFile ("Settings.xml"),
+                                      [] { juce::PropertiesFile::Options o; o.storageFormat = juce::PropertiesFile::storeAsXML; o.millisecondsBeforeSaving = 0; return o; }());
+    return file;
+}
+
+int SplishAudioProcessor::getGlobalSetting (const juce::String& key, int fallback)
+{
+    return globalSettings().getIntValue (key, fallback);
+}
+
+void SplishAudioProcessor::setGlobalSetting (const juce::String& key, int value)
+{
+    auto& f = globalSettings();
+    f.getFile().getParentDirectory().createDirectory();
+    f.setValue (key, value);
+    f.saveIfNeeded();
 }
 
 juce::File SplishAudioProcessor::defaultPresetFile()
@@ -537,6 +560,7 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (wasRunning)
             stopAllNotes (midi, 0);
         wasRunning = false;
+        lastModWheel = -1;
         playhead = -1.0;
     }
     else if (playing != nullptr && ! playing->notes.empty())
@@ -576,6 +600,13 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
         double a = std::fmod (startU, L);
         if (a < 0.0) a += L;
+
+        // mod wheel curve: CC1 whenever its value changes (once per block)
+        if (const int mw = playing->modWheelAt (a / L); mw >= 0 && mw != lastModWheel)
+        {
+            midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, mw), 0);
+            lastModWheel = mw;
+        }
         double remaining = numSamples / samplesPerUnit;
         double offsetU = 0.0;
         int emitted = 0;

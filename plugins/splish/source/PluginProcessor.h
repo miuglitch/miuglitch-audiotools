@@ -18,6 +18,7 @@ namespace SplishID
     inline const juce::String SyncLength    = "sync_length";
     inline const juce::String TimeLength    = "time_length_ms";
     inline const juce::String NoteCount     = "note_count";
+    inline const juce::String MaxNotes      = "max_notes";
     inline const juce::String Triplets      = "triplets";
     inline const juce::String Dotted        = "dotted";
     inline const juce::String Root          = "root";
@@ -112,6 +113,10 @@ public:
     // "Set current as default": stored outside the preset list and loaded
     // whenever a new instance is created.
     static juce::File defaultPresetFile();
+
+    // Settings shared by all instances (Documents/MIUGLITCH/Splish/Settings.xml)
+    static int getGlobalSetting (const juce::String& key, int fallback);
+    static void setGlobalSetting (const juce::String& key, int value);
     bool saveAsDefault() { return savePreset (defaultPresetFile()); }
 
 private:
@@ -136,7 +141,7 @@ private:
     {
         std::atomic<float>* lengthMode; std::atomic<float>* syncLength; std::atomic<float>* timeLength;
         std::atomic<float>* noteCount; std::atomic<float>* triplets; std::atomic<float>* dotted;
-        std::atomic<float>* root; std::atomic<float>* scaleOn;
+        std::atomic<float>* maxNotes; std::atomic<float>* root; std::atomic<float>* scaleOn;
         std::atomic<float>* scale; std::atomic<float>* scatterDir; std::atomic<float>* scatterAmount;
         std::atomic<float>* scatterChance; std::atomic<float>* arpOn; std::atomic<float>* chord;
         std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
@@ -173,6 +178,7 @@ private:
     std::array<std::int64_t, 128> noteEnd {};   // sampleClock of pending note-off, -1 = idle
     std::atomic<double> playhead { -1.0 };
     bool wasRunning = false;
+    int lastModWheel = -1;
 
     // key follow (audio thread)
     juce::MidiBuffer inputMidi;

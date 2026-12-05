@@ -114,7 +114,7 @@ void PianoRoll::paint (juce::Graphics& g)
     {
         const int p = rows[r];
         const auto row = juce::Rectangle<float> ((float) area.getX(), area.getY() + r * rowH, w, rowH);
-        g.setColour (isBlack (p) ? juce::Colour (0xff1a1b1e) : juce::Colour (0xff222428));
+        g.setColour (isBlack (p) ? bg.darker (0.12f) : bg.interpolatedWith (panelHi, 0.45f));
         g.fillRect (row);
         if (p % 12 == 0 || (scaleMask != 0 && ((p - scaleRoot) % 12 + 12) % 12 == 0))
         {
@@ -133,7 +133,7 @@ void PianoRoll::paint (juce::Graphics& g)
         }
         if ((p % 12 == 0 && rowH >= 7.0f) || rowH >= 13.0f)
         {
-            g.setColour (isBlack (p) ? textDim : black);
+            g.setColour (isBlack (p) ? juce::Colour (0xffb4b9be) : juce::Colour (0xff111214));
             g.setFont (font (juce::jmin (11.0f, rowH * 0.9f)));
             g.drawText (Splish::noteName (p), key.reduced (4.0f, 0.0f), juce::Justification::centredRight);
         }
@@ -143,7 +143,7 @@ void PianoRoll::paint (juce::Graphics& g)
     if (pattern != nullptr && pattern->clip.span < pattern->clip.length)
     {
         const float x0 = area.getX() + (float) timeline.toX (pattern->clip.span, w);
-        g.setColour (black.withAlpha (0.35f));
+        g.setColour (shadow.withAlpha (0.35f * shadowAlpha));
         g.fillRect (juce::Rectangle<float> (juce::jmax ((float) area.getX(), x0), (float) area.getY(),
                                             juce::jmax (0.0f, area.getRight() - x0), (float) area.getHeight()));
     }
@@ -202,6 +202,8 @@ void PianoRoll::paint (juce::Graphics& g)
 
     g.setColour (line);
     g.drawRect (getLocalBounds());
+
+    drawRecess (g, getLocalBounds().toFloat());
 }
 
 void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
@@ -269,7 +271,7 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
         g.fillRoundedRectangle (rect, juce::jmin (2.0f, rowH * 0.25f));
         if (rect.getWidth() > 4 && rowH > 5)
         {
-            g.setColour (black.withAlpha (0.5f));
+            g.setColour (shadow.withAlpha (0.5f));
             g.drawRoundedRectangle (rect, juce::jmin (2.0f, rowH * 0.25f), 1.0f);
         }
     }

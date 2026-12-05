@@ -171,13 +171,91 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     // ---- arp
     arpBtn = &makeToggle ("ARP", pink);
     bindToggle (*arpBtn, SplishID::ArpOn);
-    addAndMakeVisible (chordBox);
-    bindCombo (chordBox, SplishID::Chord);
+    addAndMakeVisible (chordBrowser);
+    chordBrowser.title = "Chords";
+    chordBrowser.makeItems = [this]
+    {
+        const bool scaleOn = proc.snapshotParams().scaleEnabled;
+        std::vector<BrowserPopup::Item> items;
+        for (int i = 0; i < numChords(); ++i)
+        {
+            const auto& ch = chord (i);
+            items.push_back ({ ch.title, ch.name, [i, scaleOn] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col)
+            {
+                // two octaves of keys with the chord tones lit
+                const auto& c = chord (i);
+                constexpr int keys = 24;
+                static const bool blackKey[12] = { false, true, false, true, false, false, true, false, true, false, true, false };
+                int whites = 0;
+                for (int k = 0; k < keys; ++k) if (! blackKey[k % 12]) ++whites;
+                r = r.withSizeKeepingCentre (r.getWidth(), juce::jmin (r.getHeight(), r.getWidth() * 0.32f));
+                const float ww = r.getWidth() / (float) whites;
+                auto lit = [&] (int k) { for (int t = 0; t < c.numTones; ++t) if (c.semis[(size_t) t] == k) return true; return false; };
+                int w = 0;
+                for (int k = 0; k < keys; ++k)
+                    if (! blackKey[k % 12])
+                    {
+                        auto key = juce::Rectangle<float> (r.getX() + w++ * ww, r.getY(), ww, r.getHeight()).reduced (0.5f, 0.0f);
+                        g.setColour (lit (k) ? col : juce::Colour (0xffc9cacd));
+                        g.fillRect (key);
+                    }
+                w = 0;
+                for (int k = 0; k < keys; ++k)
+                {
+                    if (! blackKey[k % 12]) { ++w; continue; }
+                    auto key = juce::Rectangle<float> (r.getX() + w * ww - ww * 0.3f, r.getY(), ww * 0.6f, r.getHeight() * 0.6f);
+                    g.setColour (lit (k) ? col.darker (0.2f) : juce::Colour (0xff111214));
+                    g.fillRect (key);
+                }
+                (void) scaleOn;
+            } });
+        }
+        return items;
+    };
+    chordBrowser.setTooltip ("Chord the arp walks through. Click to browse");
     bindField (octaves, SplishID::Octaves);
     octaves.setLabel ("Oct");
     octaves.setLinearPixels (120.0);
-    addAndMakeVisible (arpTypeBox);
-    bindCombo (arpTypeBox, SplishID::ArpType);
+    addAndMakeVisible (arpBrowser);
+    arpBrowser.title = "Arp patterns";
+    arpBrowser.makeItems = [this]
+    {
+        const auto params = proc.snapshotParams();
+        const int tones = juce::jlimit (2, 8, chord (params.chordIndex).numTones * params.octaveSteps);
+        std::vector<BrowserPopup::Item> items;
+        for (int i = 0; i < (int) ArpType::NumTypes; ++i)
+        {
+            const auto type = (ArpType) i;
+            juce::String caption;
+            if (type == ArpType::Chord)
+                caption = "all at once";
+            else
+                for (int v : arpIndices (type, tones, 8, 1))
+                    caption << (v + 1) << " ";
+            items.push_back ({ arpTypeName (type), caption.trim(), [type, tones] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col)
+            {
+                ArpPreview::draw (g, r, type, tones, col);
+            } });
+        }
+        return items;
+    };
+    arpBrowser.setTooltip ("Arp pattern. Click to browse");
+    // both browsers follow their parameters
+    for (auto [b, id] : { std::pair<BrowserButton*, juce::String> { &chordBrowser, SplishID::Chord },
+                          std::pair<BrowserButton*, juce::String> { &arpBrowser, SplishID::ArpType } })
+    {
+        auto* param = proc.apvts.getParameter (id);
+        const bool isChord = b == &chordBrowser;
+        auto att = std::make_unique<juce::ParameterAttachment> (*param, [b = b, isChord] (float v)
+        {
+            const int i = (int) std::round (v);
+            b->setSelected (i, isChord ? juce::String (chord (i).title) : juce::String (arpTypeName ((ArpType) i)));
+        });
+        auto* rawAtt = att.get();
+        b->onPick = [rawAtt] (int i) { rawAtt->setValueAsCompleteGesture ((float) i); };
+        rawAtt->sendInitialUpdate();
+        paramAttachments.push_back (std::move (att));
+    }
 
     // ---- seed
     bindField (seed, SplishID::Seed);
@@ -185,6 +263,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     addAndMakeVisible (arpPreview);
     addAndMakeVisible (dice);
     dice.onClick = [this] { proc.randomiseSeed(); };
+    addAndMakeVisible (cog);
+    cog.onClick = [this] { toggleSettings(); };
 
     // ---- presets
     addAndMakeVisible (presetPicker);
@@ -242,9 +322,28 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     holdBtn = &makeToggle ("HOLD", teal);
     bindToggle (*holdBtn, SplishID::Hold);
     holdBtn->setTooltip ("Keep playing after the key is released. Stop it by pressing the same key again, turning Hold off or stopping the host. The sustain pedal works as Hold too");
-    keyVelBtn = &makeToggle ("KEY VEL", blue);
+    keyVelBtn = &makeToggle ("KEY VELOCITY", blue);
     bindToggle (*keyVelBtn, SplishID::KeyVelocity);
-    keyVelBtn->setTooltip ("Incoming velocity scales the pattern's velocities");
+    keyVelBtn->setTooltip ("Incoming MIDI velocity scales the pattern's velocities (with MIDI in on)");
+
+    // ---- settings panel (hidden until the cog is clicked)
+    addChildComponent (settingsPanel);
+    settingsPanel.addAndMakeVisible (styleBox);
+    settingsPanel.addAndMakeVisible (maxNotes);
+    settingsPanel.addAndMakeVisible (*keyVelBtn);
+    styleBox.addItemList (SplishTheme::styleNames(), 1);
+    styleBox.setSelectedItemIndex (SplishAudioProcessor::getGlobalSetting ("style", 0), juce::dontSendNotification);
+    styleBox.onChange = [this]
+    {
+        SplishAudioProcessor::setGlobalSetting ("style", styleBox.getSelectedItemIndex());
+        applyStyle (styleBox.getSelectedItemIndex());
+    };
+    styleBox.setTooltip ("Visual style, for every Splish instance");
+    bindField (maxNotes, SplishID::MaxNotes);
+    maxNotes.setMode (ValueField::Mode::Log);
+    maxNotes.setLabel ({});
+    maxNotes.toText = [] (double v) { return withThousands ((int) v); };
+    maxNotes.setTooltip ("Safety limit: Splish never makes more notes than this");
 
     synthBtn = &makeToggle ("SYNTH", teal);
     bindToggle (*synthBtn, SplishID::SynthOn);
@@ -410,12 +509,25 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     scaleBtn->setTooltip ("Snap notes to the scale");
     scaleBox.setTooltip ("Scale");
     arpBtn->setTooltip ("Arpeggiate each note through a chord");
-    chordBox.setTooltip ("Chord the arp walks through");
-    arpTypeBox.setTooltip ("Arp pattern");
     arpPreview.setTooltip ("How the arp pattern walks through the chord");
     kfOff->setTooltip ("Ignore incoming MIDI");
     addAndMakeVisible (hintBar);
     addMouseListener (this, true);
+
+    for (auto& b : buttons)
+    {
+        const auto c = b->findColour (juce::TextButton::buttonOnColourId);
+        const juce::Colour palette[] = { orange, blue, teal, purple, pink, white };
+        for (int i = 0; i < 6; ++i)
+            if (c == palette[i]) accentRoles.push_back ({ b.get(), i });
+    }
+    {
+        const int style = SplishAudioProcessor::getGlobalSetting ("style", 0);
+        SplishTheme::applyStyle (style);
+        lnf.refresh();
+        applyAccents();
+        sendLookAndFeelChange();
+    }
 
     setResizable (true, true);
     setResizeLimits (1000, 680, 3200, 2200);
@@ -491,7 +603,8 @@ void SplishAudioProcessorEditor::selectTab (CurveId id)
     switch (id)
     {
         case Pitch:    nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String (noteName ((int) v)); }; nodeValue.fromText = parseNote; break;
-        case Velocity: nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String ((int) v); }; nodeValue.fromText = nullptr; break;
+        case Velocity:
+        case ModWheel: nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String ((int) v); }; nodeValue.fromText = nullptr; break;
         default:       nodeValue.setRange (0.0, 100.0, false); nodeValue.toText = [] (double v) { return juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
     }
     nodeValue.setAccent (curveColour (id));
@@ -565,8 +678,53 @@ void SplishAudioProcessorEditor::updateHint()
     hintBar.setHint (hint);
 }
 
+void SplishAudioProcessorEditor::applyStyle (int style)
+{
+    SplishTheme::applyStyle (style);
+    lnf.refresh();
+    applyAccents();
+    sendLookAndFeelChange();
+    repaint();
+}
+
+void SplishAudioProcessorEditor::applyAccents()
+{
+    const juce::Colour palette[] = { orange, blue, teal, purple, pink, white };
+    for (auto [b, role] : accentRoles)
+        b->setColour (juce::TextButton::buttonOnColourId, palette[role]);
+    for (int i = 0; i < NumCurves; ++i)
+        tabs[(size_t) i]->setColour (juce::TextButton::buttonOnColourId, curveColour (i));
+    scatterAmount.setAccent (purple);
+    scatterChance.setAccent (purple);
+    for (auto* f : { &velAmount, &velChance })
+        f->setAccent (white);
+    nodeValue.setAccent (curveColour (curveEditor.getActive()));
+    nodePos.setAccent (curveColour (curveEditor.getActive()));
+    for (auto& a : paramAttachments)
+        a->sendInitialUpdate();   // e.g. Retrigger / Latch colours
+}
+
+void SplishAudioProcessorEditor::toggleSettings()
+{
+    const bool show = ! settingsPanel.isVisible();
+    settingsPanel.setVisible (show);
+    cog.setToggleState (show, juce::dontSendNotification);
+    if (show)
+        settingsPanel.toFront (false);
+}
+
 void SplishAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (settingsPanel.isVisible() && e.eventComponent != &cog
+        && e.eventComponent != &settingsPanel && ! settingsPanel.isParentOf (e.eventComponent))
+    {
+        // a ComboBox list is a separate window: leave the panel open for it
+        if (e.eventComponent != nullptr && e.eventComponent->getTopLevelComponent() == getTopLevelComponent())
+            toggleSettings();
+    }
+    for (auto* b : { &chordBrowser, &arpBrowser })
+        if (b->isOpen() && e.eventComponent != b && ! b->popupContains (e.eventComponent))
+            b->close();
     // clicking anywhere else closes open fields and the preset list
     ValueField::dismissAllFor (e.eventComponent);
     if (presetPicker.isOpen() && e.eventComponent != &presetPicker && ! presetPicker.popupContains (e.eventComponent))
@@ -754,11 +912,28 @@ void SplishAudioProcessorEditor::dragClipOut()
 void SplishAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bg);
+    // the light: slightly left of centre, above the window
+    {
+        const auto w = (float) getWidth(), h = (float) getHeight();
+        juce::ColourGradient light (juce::Colours::white.withAlpha (0.045f), w * 0.45f, -h * 0.15f,
+                                    juce::Colours::white.withAlpha (0.0f), w * 0.45f, h * 0.9f, true);
+        g.setGradientFill (light);
+        g.fillAll();
+    }
 
-    g.setColour (panel);
-    g.fillRect (topBar);
-    g.fillRect (controlsPanel);
-    g.fillRect (curvePanel);
+    auto raisedPanel = [&g] (juce::Rectangle<int> r, float corner, float depth)
+    {
+        const auto rf = r.toFloat();
+        dropShadow (g, rf, corner, depth);
+        g.setGradientFill (juce::ColourGradient (panel.brighter (0.06f), 0.0f, rf.getY(),
+                                                 panel.darker (0.12f), 0.0f, rf.getBottom(), false));
+        g.fillRoundedRectangle (rf, corner);
+        g.setColour (juce::Colours::white.withAlpha (0.05f));   // lit top edge
+        g.drawHorizontalLine (r.getY(), rf.getX() + corner, rf.getRight() - corner);
+    };
+    raisedPanel (controlsPanel, 4.0f, 6.0f);
+    raisedPanel (curvePanel, 4.0f, 6.0f);
+    raisedPanel (topBar, 0.0f, 8.0f);
 
     MiuLogo::draw (g, logoArea.toFloat(), white);
 
@@ -770,6 +945,8 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
         juce::Path p;
         ga.createPath (p);
         const auto b = p.getBounds();
+        g.setColour (shadow.withAlpha (0.45f * shadowAlpha));
+        g.fillPath (p, juce::AffineTransform::translation (shadowDir().x * 2.0f, shadowDir().y * 2.0f));
         g.setGradientFill (juce::ColourGradient (teal, b.getX(), b.getY(), blue, b.getRight(), b.getBottom(), false));
         g.fillPath (p);
     }
@@ -794,6 +971,8 @@ void SplishAudioProcessorEditor::resized()
     topBar = r.removeFromTop (56);
     {
         auto t = topBar.reduced (12, 8);
+        cog.setBounds (t.removeFromRight (36));
+        t.removeFromRight (4);
         dice.setBounds (t.removeFromRight (40));
         t.removeFromRight (6);
         seed.setBounds (t.removeFromRight (90));
@@ -836,6 +1015,24 @@ void SplishAudioProcessorEditor::resized()
         noteMax.setBounds (rb);
     }
 
+    {
+        // settings panel under the cog
+        const int w = 300, rowH = 40;
+        settingsPanel.setBounds (juce::Rectangle<int> (w, 30 + 3 * rowH + 24)
+                                     .withPosition (cog.getRight() - w + 6, topBar.getBottom() - 4));
+        auto sp = settingsPanel.getLocalBounds().reduced (18).withTrimmedTop (24);
+        settingsPanel.labels.clear();
+        auto addRow = [&] (const juce::String& label, juce::Component& c)
+        {
+            auto rr = sp.removeFromTop (rowH).reduced (0, 4);
+            settingsPanel.labels.push_back ({ label, rr.removeFromLeft (100) });
+            c.setBounds (rr);
+        };
+        addRow ("Visual style", styleBox);
+        addRow ("Max notes", maxNotes);
+        addRow ("MIDI in", *keyVelBtn);
+    }
+
     controlsPanel = bottom.removeFromLeft (juce::jlimit (460, 600, (int) (getWidth() * 0.36)));
     bottom.removeFromLeft (8);
     curvePanel = bottom;
@@ -874,19 +1071,19 @@ void SplishAudioProcessorEditor::resized()
         auto ar = row();
         arpBtn->setBounds (ar.removeFromLeft (44));
         ar.removeFromLeft (6);
-        chordBox.setBounds (ar.removeFromLeft (74));
+        chordBrowser.setBounds (ar.removeFromLeft (98));
         ar.removeFromLeft (6);
         octaves.setBounds (ar.removeFromLeft (46));
         ar.removeFromLeft (6);
-        arpTypeBox.setBounds (ar.removeFromLeft (112));
+        arpBrowser.setBounds (ar.removeFromLeft (122));
         ar.removeFromLeft (6);
         arpPreview.setBounds (ar);
 
         auto mr = row();
-        const int bw = (mr.getWidth() - 5 * 4) / 6;
-        for (auto* b : { kfOff, kfDia, kfChr, retrigBtn, holdBtn, keyVelBtn })
+        const int bw = (mr.getWidth() - 4 * 4) / 5;
+        for (auto* b : { kfOff, kfDia, kfChr, retrigBtn, holdBtn })
         {
-            b->setBounds (mr.removeFromLeft (b == kfDia || b == kfChr || b == retrigBtn ? bw + 10 : bw - 10));
+            b->setBounds (mr.removeFromLeft (b == kfDia || b == kfChr || b == retrigBtn ? bw + 10 : bw - 15));
             mr.removeFromLeft (4);
         }
     }

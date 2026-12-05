@@ -64,7 +64,7 @@ public:
         auto r = getLocalBounds().toFloat();
         g.setColour (panel);
         g.fillRoundedRectangle (r, 3.0f);
-        g.setColour (field.accent);
+        g.setColour (field.getAccent());
         g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
         g.setFont (font (14.0f, true));
         for (int v = 0; v < numVisible(); ++v)
@@ -77,7 +77,7 @@ public:
                 g.setColour (panelHi.brighter (i == hover ? 0.12f : 0.0f));
                 g.fillRect (row);
             }
-            g.setColour (i == current ? field.accent : text);
+            g.setColour (i == current ? field.getAccent() : text);
             g.drawText (opts[(size_t) i].text, row.reduced (8, 0), juce::Justification::centredLeft);
         }
         if ((int) opts.size() > numVisible())
@@ -133,6 +133,8 @@ private:
 };
 
 //==============================================================================
+juce::Colour ValueField::getAccent() const { return customAccent ? accent : orange; }
+
 ValueField::ValueField (juce::String l) : label (std::move (l)), accent (orange)
 {
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
@@ -202,8 +204,11 @@ void ValueField::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour ((isMouseOverOrDragging() ? panelHi.brighter (0.06f) : panelHi).withMultipliedAlpha (bgAlpha));
     g.fillRoundedRectangle (r, 3.0f);
-    g.setColour (dragging || hasKeyboardFocus (false) ? accent : line);
+    g.setColour (dragging || hasKeyboardFocus (false) ? getAccent() : line);
     g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    // slightly sunk in: the top inner edge is in shadow
+    g.setColour (shadow.withAlpha (0.28f * shadowAlpha * bgAlpha));
+    g.drawHorizontalLine (1, r.getX() + 2.0f, r.getRight() - 2.0f);
 
     auto inner = getLocalBounds().reduced (6, 2);
     const bool twoLine = label.isNotEmpty() && getHeight() >= 34;
@@ -213,7 +218,7 @@ void ValueField::paint (juce::Graphics& g)
         g.setFont (font (11.5f, true));
         g.drawText (label.toUpperCase(), inner.removeFromTop (inner.getHeight() * 2 / 5), juce::Justification::bottomLeft);
     }
-    g.setColour (dragging ? accent : text);
+    g.setColour (dragging ? getAccent() : text);
     g.setFont (font (juce::jmin (16.0f, inner.getHeight() * 0.8f), true));
     const auto txt = toText ? toText (value) : juce::String (value, integer ? 0 : 2);
     g.drawFittedText (twoLine || label.isEmpty() ? txt : label + "  " + txt, inner, juce::Justification::centredLeft, 1);

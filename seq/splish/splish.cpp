@@ -16,6 +16,7 @@ const char* curveName (CurveId id)
         case Scatter:      return "Scatter";
         case ArpAmount:    return "Arp Amount";
         case Velocity:     return "Velocity";
+        case ModWheel:     return "Mod Wheel";
         case NumCurves:    break;
     }
     return "";
@@ -30,6 +31,7 @@ std::array<Curve, NumCurves> SplishParams::defaultCurves()
     c[Scatter]      = Curve::flat (1.0);
     c[ArpAmount]    = Curve::flat (1.0);
     c[Velocity]     = Curve::flat (curveY (Velocity, 100.0));
+    c[ModWheel]     = Curve::flat (0.0);
     return c;
 }
 
@@ -39,7 +41,8 @@ double curveValue (CurveId id, double y)
     switch (id)
     {
         case Pitch:
-        case Velocity:   return y * 127.0;
+        case Velocity:
+        case ModWheel:   return y * 127.0;
         default:         return y * 100.0;
     }
 }
@@ -49,7 +52,8 @@ double curveY (CurveId id, double v)
     switch (id)
     {
         case Pitch:
-        case Velocity:   return std::clamp (v / 127.0, 0.0, 1.0);
+        case Velocity:
+        case ModWheel:   return std::clamp (v / 127.0, 0.0, 1.0);
         default:         return std::clamp (v / 100.0, 0.0, 1.0);
     }
 }
@@ -61,7 +65,8 @@ std::string curveValueText (CurveId id, double y)
     switch (id)
     {
         case Pitch:    return noteName ((int) std::lround (v));
-        case Velocity: std::snprintf (buf, sizeof buf, "%d", (int) std::lround (v)); break;
+        case Velocity:
+        case ModWheel: std::snprintf (buf, sizeof buf, "%d", (int) std::lround (v)); break;
         default:       std::snprintf (buf, sizeof buf, "%.1f%%", v); break;
     }
     return buf;
@@ -363,10 +368,29 @@ std::vector<int> arpIndices (ArpType type, int m, int count, std::uint32_t seed)
     }
 }
 
+int Pattern::modWheelAt (double x) const
+{
+    if (modWheel.empty())
+        return -1;
+    const int i = std::clamp ((int) (x * (double) modWheel.size()), 0, (int) modWheel.size() - 1);
+    return modWheel[(size_t) i];
+}
+
 Pattern generate (const SplishParams& p, const ClipSpec& clip)
 {
     Pattern out;
     out.clip = clip;
+
+    if (p.curves[ModWheel] != SplishParams::defaultCurves()[ModWheel])
+    {
+        const auto mw = p.curves[ModWheel].smoothed();
+        out.modWheel.resize ((size_t) Pattern::kModWheelSteps);
+        for (int i = 0; i < Pattern::kModWheelSteps; ++i)
+        {
+            const double x = (i + 0.5) / Pattern::kModWheelSteps;
+            out.modWheel[(size_t) i] = (std::uint8_t) std::clamp ((int) std::lround (curveValue (ModWheel, mw.eval (x))), 0, 127);
+        }
+    }
     const int n = std::max (clip.count, 1);
     const double length = std::max (clip.length, 1e-9);
     const double span = std::clamp (clip.span, 1e-9, length);

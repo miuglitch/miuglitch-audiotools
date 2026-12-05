@@ -360,6 +360,7 @@ void CurveEditor::paint (juce::Graphics& g)
         g.drawRect (marquee, 1.0f);
     }
 
+    drawRecess (g, getLocalBounds().toFloat());
     g.setColour (line);
     g.drawRect (getLocalBounds());
 }

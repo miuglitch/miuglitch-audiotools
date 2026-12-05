@@ -12,6 +12,7 @@
 #include "CurveEditor.h"
 #include "DragButton.h"
 #include "Widgets.h"
+#include "Browser.h"
 
 //==============================================================================
 // Layout:
@@ -46,6 +47,9 @@ private:
     void setupCountField (ValueField&);
     void savePreset();
     void updateHint();
+    void applyStyle (int style);       // Settings > Visual style
+    void applyAccents();               // re-reads the palette into per-control colours
+    void toggleSettings();
     void loadPresetFromFile();
 
     juce::TextButton& makeToggle (const juce::String& buttonText, juce::Colour accent);
@@ -91,7 +95,15 @@ private:
     DragButton dragMidi;
     std::array<juce::TextButton*, Splish::NumCurves> tabs {};
 
-    juce::ComboBox scaleBox, chordBox, arpTypeBox, gridBox;
+    juce::ComboBox scaleBox, gridBox;
+    BrowserButton chordBrowser, arpBrowser;
+
+    // settings (cog, top right)
+    CogButton cog;
+    SettingsPanel settingsPanel;
+    juce::ComboBox styleBox;
+    ValueField maxNotes { "Max notes" };
+    std::vector<std::pair<juce::Button*, int>> accentRoles;   // which palette colour each toggle uses
 
     std::vector<std::unique_ptr<FieldAttachment>> fieldAttachments;
     std::vector<std::unique_ptr<juce::ButtonParameterAttachment>> buttonAttachments;

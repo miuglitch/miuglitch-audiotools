@@ -41,6 +41,7 @@ struct ChordDef
     int numTones;
     std::array<int, 6> degrees;
     std::array<int, 6> semis;
+    const char* title;      // a readable name for the chord browser
 };
 
 int numChords();

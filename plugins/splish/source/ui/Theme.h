@@ -7,22 +7,89 @@
 //==============================================================================
 namespace SplishTheme
 {
-    inline const juce::Colour bg        { 0xff1c1d20 };
-    inline const juce::Colour panel     { 0xff181d20 };   // top bar + bottom panels: darker, hint of teal
-    inline const juce::Colour panelHi   { 0xff252b2f };
-    inline const juce::Colour line      { 0xff3a3d43 };
-    inline const juce::Colour gridMajor { 0xff44474e };
-    inline const juce::Colour gridMinor { 0xff2f3237 };
-    inline const juce::Colour text      { 0xfff2f4f5 };
-    inline const juce::Colour textDim   { 0xffb4b9be };
+    // The palette is switchable at runtime (Settings > Visual style), so these
+    // are plain globals. applyStyle() sets them; then repaint everything.
+    inline juce::Colour bg        { 0xff1c1d20 };
+    inline juce::Colour panel     { 0xff181d20 };   // top bar + bottom panels: darker, hint of teal
+    inline juce::Colour panelHi   { 0xff252b2f };
+    inline juce::Colour line      { 0xff3a3d43 };
+    inline juce::Colour gridMajor { 0xff44474e };
+    inline juce::Colour gridMinor { 0xff2f3237 };
+    inline juce::Colour text      { 0xfff2f4f5 };
+    inline juce::Colour textDim   { 0xffb4b9be };
+    inline juce::Colour fieldBg   { 0xff000000 };   // text being typed
 
-    inline const juce::Colour orange    { 0xffff8a1f };
-    inline const juce::Colour blue      { 0xff3da5ff };
-    inline const juce::Colour teal      { 0xff2ec4b6 };
-    inline const juce::Colour purple    { 0xff9b5de5 };
-    inline const juce::Colour pink      { 0xfff15bb5 };
-    inline const juce::Colour white     { 0xffffffff };
-    inline const juce::Colour black     { 0xff000000 };
+    inline juce::Colour orange    { 0xffff8a1f };   // main accent
+    inline juce::Colour blue      { 0xff3da5ff };
+    inline juce::Colour teal      { 0xff2ec4b6 };
+    inline juce::Colour purple    { 0xff9b5de5 };
+    inline juce::Colour pink      { 0xfff15bb5 };
+    inline juce::Colour white     { 0xffffffff };   // strongest contrast (dark ink on light styles)
+    inline juce::Colour black     { 0xff000000 };   // text on lit buttons
+    inline juce::Colour shadow    { 0xff000000 };   // cast shadows
+    inline float shadowAlpha = 1.0f;                // light styles use softer shadows
+
+    inline juce::StringArray styleNames() { return { "Default", "Sand", "Airwolf", "Cave Diver Trauma" }; }
+
+    inline void applyStyle (int style)
+    {
+        struct P { juce::uint32 bg, panel, panelHi, line, gridMajor, gridMinor, text, textDim, fieldBg,
+                   orange, blue, teal, purple, pink, white, black; float shadow; };
+        static const P styles[] =
+        {
+            // Default: dark grey, orange
+            { 0xff1c1d20, 0xff181d20, 0xff252b2f, 0xff3a3d43, 0xff44474e, 0xff2f3237, 0xfff2f4f5, 0xffb4b9be, 0xff000000,
+              0xffff8a1f, 0xff3da5ff, 0xff2ec4b6, 0xff9b5de5, 0xfff15bb5, 0xffffffff, 0xff000000, 1.0f },
+            // Sand: light brown, burnt orange, dark ink
+            { 0xffd8c7a8, 0xffc9b48f, 0xffe7d9bf, 0xffa58f6b, 0xffae9a77, 0xffc6b392, 0xff2a2017, 0xff6a5843, 0xfff3ead9,
+              0xffc4561c, 0xff2d6d9c, 0xff23877a, 0xff76509a, 0xffb84469, 0xff21180f, 0xfff7efe0, 0.45f },
+            // Airwolf: dark synthwave, hot pink and cyan
+            { 0xff130d22, 0xff0e091a, 0xff231a3c, 0xff3b2c60, 0xff433467, 0xff241b3e, 0xfff7ecff, 0xffb19dd0, 0xff07040e,
+              0xffff2e88, 0xff00d9ff, 0xff36f5c4, 0xffb468ff, 0xffffb11f, 0xffffffff, 0xff0b0714, 1.0f },
+            // Cave Diver Trauma: dark marine, bioluminescent green-cyan
+            { 0xff071519, 0xff041014, 0xff0e252e, 0xff1d3c47, 0xff234552, 0xff102a33, 0xffe1f4f4, 0xff8cb1b6, 0xff020a0c,
+              0xff2ff0c0, 0xff2f80ff, 0xff19a6b0, 0xff7462ff, 0xffff6f61, 0xffeafffb, 0xff031013, 1.0f },
+        };
+        const auto& p = styles[juce::jlimit (0, 3, style)];
+        bg = juce::Colour (p.bg); panel = juce::Colour (p.panel); panelHi = juce::Colour (p.panelHi);
+        line = juce::Colour (p.line); gridMajor = juce::Colour (p.gridMajor); gridMinor = juce::Colour (p.gridMinor);
+        text = juce::Colour (p.text); textDim = juce::Colour (p.textDim); fieldBg = juce::Colour (p.fieldBg);
+        orange = juce::Colour (p.orange); blue = juce::Colour (p.blue); teal = juce::Colour (p.teal);
+        purple = juce::Colour (p.purple); pink = juce::Colour (p.pink); white = juce::Colour (p.white);
+        black = juce::Colour (p.black); shadowAlpha = p.shadow;
+    }
+
+    // Light comes from slightly left of centre, tilted 5 degrees: shadows fall
+    // down and a little to the right.
+    inline juce::Point<float> shadowDir() { return { 0.087f, 0.996f }; }
+
+    // A soft shadow cast by a rounded rectangle onto what is behind it.
+    inline void dropShadow (juce::Graphics& g, juce::Rectangle<float> r, float corner, float depth)
+    {
+        const int steps = juce::jmax (1, (int) depth);
+        for (int i = 1; i <= steps; ++i)
+        {
+            const float t = (float) i;
+            g.setColour (shadow.withAlpha (0.11f * shadowAlpha / (float) steps * (float) (steps - i + 1)));
+            g.fillRoundedRectangle (r.translated (shadowDir().x * t, shadowDir().y * t).expanded (t * 0.35f), corner + t * 0.35f);
+        }
+    }
+
+    // Makes an area look sunk into the panel: the top edge (and a little of
+    // the left, the light is slightly left of centre) is in shadow, the
+    // bottom edge catches a thin highlight.
+    inline void drawRecess (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const float top = 12.0f, left = 5.0f;
+        g.setGradientFill (juce::ColourGradient (shadow.withAlpha (0.42f * shadowAlpha), 0.0f, r.getY(),
+                                                 shadow.withAlpha (0.0f), 0.0f, r.getY() + top, false));
+        g.fillRect (r.withHeight (top));
+        g.setGradientFill (juce::ColourGradient (shadow.withAlpha (0.22f * shadowAlpha), r.getX(), 0.0f,
+                                                 shadow.withAlpha (0.0f), r.getX() + left, 0.0f, false));
+        g.fillRect (r.withWidth (left));
+        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        g.drawHorizontalLine ((int) r.getBottom() - 1, r.getX(), r.getRight());
+    }
 
     // one colour per curve tab, in Splish::CurveId order
     inline juce::Colour curveColour (int id)
@@ -34,7 +101,8 @@ namespace SplishTheme
             case 2:  return teal;     // pitch
             case 3:  return purple;   // scatter
             case 4:  return pink;     // arp amount
-            default: return white;    // velocity
+            case 5:  return white;    // velocity
+            default: return blue.interpolatedWith (teal, 0.5f).brighter (0.3f);   // mod wheel
         }
     }
 
@@ -61,7 +129,10 @@ namespace SplishTheme
             return uiTypeface (f.isBold());
         }
 
-        LookAndFeel()
+        LookAndFeel() { refresh(); }
+
+        // call after applyStyle()
+        void refresh()
         {
             setColour (juce::ComboBox::backgroundColourId, panelHi);
             setColour (juce::ComboBox::outlineColourId, line);
@@ -70,10 +141,13 @@ namespace SplishTheme
             setColour (juce::PopupMenu::backgroundColourId, panel);
             setColour (juce::PopupMenu::textColourId, text);
             setColour (juce::PopupMenu::highlightedBackgroundColourId, orange.withAlpha (0.25f));
-            setColour (juce::PopupMenu::highlightedTextColourId, white);
-            setColour (juce::TextEditor::backgroundColourId, black);
-            setColour (juce::TextEditor::textColourId, white);
+            setColour (juce::PopupMenu::highlightedTextColourId, text);
+            setColour (juce::TextEditor::backgroundColourId, fieldBg);
+            setColour (juce::TextEditor::textColourId, text);
             setColour (juce::TextEditor::highlightColourId, orange.withAlpha (0.4f));
+            setColour (juce::TextEditor::highlightedTextColourId, text);
+            setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+            setColour (juce::ScrollBar::thumbColourId, textDim.withAlpha (0.5f));
             setColour (juce::TextEditor::outlineColourId, orange);
             setColour (juce::TextEditor::focusedOutlineColourId, orange);
             setColour (juce::CaretComponent::caretColourId, orange);
@@ -83,21 +157,32 @@ namespace SplishTheme
 
         void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
         {
-            auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+            // body leaves 1.5 px below for a faint cast shadow (down, slightly right)
+            auto r = b.getLocalBounds().toFloat().reduced (0.5f).withTrimmedBottom (1.5f).withTrimmedRight (0.5f);
             const bool on = b.getToggleState();
             const auto accent = b.findColour (juce::TextButton::buttonOnColourId);
+            if (! down)
+            {
+                g.setColour (shadow.withAlpha (0.35f * shadowAlpha));
+                g.fillRoundedRectangle (r.translated (shadowDir().x * 1.6f, shadowDir().y * 1.6f), 3.0f);
+            }
+            else
+                r = r.translated (0.3f, 1.0f);   // pressed: sits down into its shadow
             g.setColour (on ? accent : (over ? panelHi.brighter (0.08f) : panelHi));
             if (down) g.setColour (accent.withAlpha (0.6f));
             g.fillRoundedRectangle (r, 3.0f);
             g.setColour (on ? accent : line);
             g.drawRoundedRectangle (r, 3.0f, 1.0f);
+            // top highlight: lit from above
+            g.setColour (juce::Colours::white.withAlpha (on ? 0.22f : 0.05f));
+            g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 3.0f, r.getRight() - 3.0f);
         }
 
         void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
         {
             g.setFont (font (juce::jmin (14.0f, b.getHeight() * 0.55f), true));
             g.setColour (b.getToggleState() ? black : text);
-            g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (2), juce::Justification::centred, 1);
+            g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (2).reduced (2), juce::Justification::centred, 1);
         }
 
         void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override

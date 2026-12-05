@@ -61,8 +61,13 @@ public:
         const auto col = on ? orange : orange.withAlpha (0.35f);
         g.setColour (col);
         g.drawRoundedRectangle (r, 3.0f, 1.2f);
+        draw (g, r.reduced (6.0f, 5.0f), type, numTones, col);
+    }
 
-        auto a = r.reduced (6.0f, 5.0f);
+    // The pattern sketch on its own (also used by the arp browser)
+    static void draw (juce::Graphics& g, juce::Rectangle<float> a, Splish::ArpType type, int numTones, juce::Colour col)
+    {
+        numTones = juce::jlimit (1, 8, numTones);
         const int steps = juce::jlimit (4, 16, (int) (a.getWidth() / 7.0f));
         const float dx = a.getWidth() / (float) steps;
         const float dy = numTones > 1 ? (a.getHeight() - 4.0f) / (float) (numTones - 1) : 0.0f;
@@ -309,4 +314,69 @@ private:
 
     juce::String name;
     std::unique_ptr<Popup> popup;
+};
+
+//==============================================================================
+// Settings cog.
+class CogButton : public juce::Button
+{
+public:
+    CogButton() : juce::Button ("Settings") { setTooltip ("Settings: visual style, max notes, key velocity"); }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace SplishTheme;
+        auto r = getLocalBounds().toFloat().reduced (5.0f);
+        const float s = juce::jmin (r.getWidth(), r.getHeight());
+        const auto c = r.getCentre();
+        const float outer = s * 0.5f, inner = s * 0.36f, hole = s * 0.15f;
+        juce::Path gear;
+        constexpr int teeth = 8;
+        for (int i = 0; i < teeth * 4; ++i)
+        {
+            // tooth top, tooth top, root, root
+            const float a = juce::MathConstants<float>::twoPi * (i - 1.5f) / (teeth * 4.0f);
+            const float rad = (i % 4 < 2) ? outer : inner;
+            const juce::Point<float> p (c.x + rad * std::sin (a), c.y - rad * std::cos (a));
+            if (i == 0) gear.startNewSubPath (p); else gear.lineTo (p);
+        }
+        gear.closeSubPath();
+        gear.addEllipse (c.x - hole, c.y - hole, hole * 2.0f, hole * 2.0f);
+        gear.setUsingNonZeroWinding (false);
+        g.setColour (getToggleState() || down ? orange : (over ? orange.brighter (0.2f) : SplishTheme::text));
+        g.fillPath (gear);
+    }
+};
+
+//==============================================================================
+// The settings panel: a floating panel under the cog, holding its own controls.
+class SettingsPanel : public juce::Component
+{
+public:
+    SettingsPanel() { setAlwaysOnTop (true); }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace SplishTheme;
+        auto r = getLocalBounds().toFloat();
+        for (int i = 6; i > 0; --i)
+        {
+            g.setColour (shadow.withAlpha (0.05f * shadowAlpha));
+            g.fillRoundedRectangle (r.reduced (6.0f).translated (shadowDir().x * (float) i, shadowDir().y * (float) i), 5.0f);
+        }
+        r = r.reduced (6.0f);
+        g.setColour (panel);
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (orange.withAlpha (0.8f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+        g.setColour (text);
+        g.setFont (font (14.0f, true));
+        g.drawText ("SETTINGS", r.removeFromTop (30.0f).reduced (12.0f, 0.0f), juce::Justification::centredLeft);
+        g.setColour (textDim);
+        g.setFont (font (13.0f, false));
+        for (const auto& l : labels)
+            g.drawText (l.first, l.second, juce::Justification::centredLeft);
+    }
+
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> labels;
 };

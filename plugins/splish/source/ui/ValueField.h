@@ -28,7 +28,8 @@ public:
     void setRange (double min, double max, bool integer);
     void setMode (Mode m) { mode = m; }
     void setLinearPixels (double px) { linearPixels = px; }
-    void setAccent (juce::Colour c) { accent = c; repaint(); }
+    void setAccent (juce::Colour c) { accent = c; customAccent = true; repaint(); }
+    juce::Colour getAccent() const;
     void setLabel (const juce::String& l) { label = l; repaint(); }
     void setBackgroundAlpha (float a) { bgAlpha = a; repaint(); }
 
@@ -74,6 +75,7 @@ private:
     double value = 0.0, minV = 0.0, maxV = 1.0;
     bool integer = false;
     float bgAlpha = 1.0f;
+    bool customAccent = false;   // otherwise the style's main accent
     Mode mode = Mode::Linear;
     double linearPixels = 300.0;
 

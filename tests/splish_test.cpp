@@ -329,6 +329,20 @@ static void testOverlapAndLength()
     CHECK (near (pat.notes[0].length, 1.0 / 1024.0));
 }
 
+static void testModWheel()
+{
+    SplishParams p;
+    auto pat = gen (p);
+    CHECK (pat.modWheel.empty());               // untouched: nothing is sent
+    CHECK (pat.modWheelAt (0.5) == -1);
+    p.curves[ModWheel] = Curve::line (0.0, 1.0);
+    pat = gen (p);
+    CHECK ((int) pat.modWheel.size() == Pattern::kModWheelSteps);
+    CHECK (pat.modWheelAt (0.0) == 0);
+    CHECK (pat.modWheelAt (0.999) == 127);
+    CHECK (std::abs (pat.modWheelAt (0.5) - 64) <= 1);
+}
+
 static void testCurve()
 {
     Curve c;
@@ -398,6 +412,7 @@ int main()
     testRangeAndFollow();
     testOverlapAndLength();
     testCurve();
+    testModWheel();
     testDeterminism();
     std::printf (failures == 0 ? "splish_test: all passed\n" : "splish_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

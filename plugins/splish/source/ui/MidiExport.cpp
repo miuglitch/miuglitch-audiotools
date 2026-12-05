@@ -21,6 +21,15 @@ juce::MidiFile toMidiFile (const Splish::Pattern& p, double bpm, double beatsPer
         seq.addEvent (juce::MidiMessage::noteOn (1, n.pitch, (juce::uint8) n.velocity), on);
         seq.addEvent (juce::MidiMessage::noteOff (1, n.pitch), off);
     }
+    // mod wheel curve as CC1, written where the value changes
+    int last = -1;
+    for (int i = 0; i < (int) p.modWheel.size(); ++i)
+        if (const int v = p.modWheel[(size_t) i]; v != last)
+        {
+            seq.addEvent (juce::MidiMessage::controllerEvent (1, 1, v), ticks (p.clip.length * i / (double) p.modWheel.size()));
+            last = v;
+        }
+
     seq.addEvent (juce::MidiMessage::endOfTrack(), ticks (p.clip.length));
     seq.sort();
     seq.updateMatchedPairs();

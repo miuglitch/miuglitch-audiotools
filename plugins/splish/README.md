@@ -37,9 +37,16 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   LATCH (teal) transposes it and keeps going. HOLD keeps it playing after
   release; stop it by pressing the same key again, turning Hold off, or
   stopping the host. The sustain pedal works as Hold. KEY VEL scales the
-  pattern's velocities by the incoming velocity.
+  pattern's velocities by the incoming velocity (in Settings).
 - **Note range** (bottom-left of the piano roll): every note is folded by
   octaves into Lowest..Highest (default C0..C7), including key-follow output.
+- **Chord / arp browsers**: click the chord or arp field for a pop-up grid
+  (name, thumbnail, intervals or step order); clicking one picks it.
+- **Settings** (cog, top right): visual style (Default, Sand, Airwolf, Cave
+  Diver Trauma; shared by all instances, saved in Documents/MIUGLITCH/Splish/Settings.xml),
+  max notes (safety limit, default 10,000), Key Velocity.
+- **Mod Wheel** curve tab: sends CC1 across the clip while playing (once the
+  curve is edited; untouched it sends nothing), and is written into dragged clips.
 - **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets. The
   preset list has "Set current as default" pinned at the bottom; that is saved
   as Documents/MIUGLITCH/Splish/Default.splish and loaded by new instances.
@@ -63,6 +70,7 @@ With a scale on, the piano roll only shows the notes of the scale.
 | Scatter | share of the scatter amount | 100% → 100% |
 | Arp Amount | blend toward the arp | 100% → 100% |
 | Velocity | MIDI velocity 0–127 | 100 → 100 |
+| Mod Wheel | CC1 value 0–127 | 0 → 0 (off until edited) |
 
 Drag empty space to box-select (Ctrl adds), drag a node to move it or the
 whole selection, Delete / right-click deletes, Ctrl+A selects all. Drag the

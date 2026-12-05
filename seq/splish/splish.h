@@ -32,6 +32,7 @@ enum CurveId
     Scatter,        // 0..100% of the scatter amount
     ArpAmount,      // 0..100% blend from the plain note to the full arp offset
     Velocity,       // MIDI velocity 0..127 (scatter is added on top)
+    ModWheel,       // mod wheel (CC1) 0..127 over the clip; only sent once edited
     NumCurves
 };
 
@@ -50,7 +51,7 @@ struct SplishParams
     int noteCount = 16;         // snapped to musical divisions when synced
     bool triplets = false;
     bool dotted = false;
-    int maxNotes = kMaxNotes;   // safety filter on top of noteCount
+    int maxNotes = 10000;       // safety filter on top of noteCount
 
     // Pitch
     int rootNote = 60;          // C3. Also shifts the pitch curve: root - 60 semitones
@@ -137,6 +138,12 @@ struct Pattern
 {
     ClipSpec clip;
     std::vector<NoteEvent> notes;   // sorted by start, then pitch
+
+    // Mod wheel (CC1) across the clip, kModWheelSteps evenly spaced values.
+    // Empty while the ModWheel curve is at its default (nothing is sent).
+    std::vector<std::uint8_t> modWheel;
+    static constexpr int kModWheelSteps = 2048;
+    int modWheelAt (double clipFraction) const;   // -1 when empty
 };
 
 Pattern generate (const SplishParams&, const ClipSpec&);
