@@ -71,7 +71,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     bindChoiceButtons ({ syncBtn, timeBtn }, SplishID::LengthMode);
 
     for (auto* f : { &syncLength, &timeLength, &noteCount, &maxNotes, &root, &octaves, &seed,
-                     &scatterAmount, &scatterChance, &overlay, &nodePos, &nodeValue })
+                     &scatterAmount, &scatterChance, &overlay, &nodePos, &nodeValue,
+                     &velBase, &velAmount, &velChance })
         addAndMakeVisible (*f);
 
     bindField (syncLength, SplishID::SyncLength);
@@ -175,6 +176,33 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     scatterAmount.setAccent (purple);
     scatterChance.setAccent (purple);
 
+    // ---- velocity (under the curve editor, velocity tab): base value scattered like pitch
+    velUp = &makeToggle ("UP", white);
+    velDown = &makeToggle ("DOWN", white);
+    velBi = &makeToggle ("BIPOLAR", white);
+    bindChoiceButtons ({ velUp, velDown, velBi }, SplishID::VelocityDir);
+    bindField (velBase, SplishID::Velocity);
+    velBase.setLinearPixels (500.0);
+    bindField (velAmount, SplishID::VelocityAmount);
+    velAmount.setLinearPixels (500.0);
+    bindField (velChance, SplishID::VelocityChance);
+    velChance.toText = [] (double v) { return juce::String (v, 1) + " %"; };
+    for (auto* f : { &velBase, &velAmount, &velChance })
+        f->setAccent (white);
+
+    // ---- grid (shared by the piano roll and the curve editor)
+    addAndMakeVisible (gridBox);
+    gridBox.addItemList (Timeline::gridChoices(), 1);
+    timeline.gridChoice = proc.getGridChoice();
+    gridBox.setSelectedItemIndex (timeline.gridChoice, juce::dontSendNotification);
+    gridBox.onChange = [this]
+    {
+        timeline.gridChoice = gridBox.getSelectedItemIndex();
+        proc.setGridChoice (timeline.gridChoice);
+        timeline.changed();
+    };
+    gridBox.setTooltip ("Grid for the piano roll and for drawing curves (Shift-drag draws steps on it)");
+
     // ---- curve tabs
     for (int i = 0; i < NumCurves; ++i)
     {
@@ -242,9 +270,9 @@ SplishAudioProcessorEditor::~SplishAudioProcessorEditor()
 }
 
 //==============================================================================
-juce::TextButton& SplishAudioProcessorEditor::makeToggle (const juce::String& text, juce::Colour accent)
+juce::TextButton& SplishAudioProcessorEditor::makeToggle (const juce::String& buttonText, juce::Colour accent)
 {
-    auto b = std::make_unique<juce::TextButton> (text);
+    auto b = std::make_unique<juce::TextButton> (buttonText);
     b->setColour (juce::TextButton::buttonOnColourId, accent);
     b->setClickingTogglesState (true);
     addAndMakeVisible (*b);
@@ -299,7 +327,6 @@ void SplishAudioProcessorEditor::selectTab (CurveId id)
     switch (id)
     {
         case Pitch:    nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String (noteName ((int) v)); }; nodeValue.fromText = parseNote; break;
-        case Velocity: nodeValue.setRange (1.0, 127.0, true); nodeValue.toText = nullptr; nodeValue.fromText = nullptr; break;
         case NoteLength: nodeValue.setRange (0.0, 200.0, false); nodeValue.toText = [] (double v) { return juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
         default:       nodeValue.setRange (0.0, 100.0, false); nodeValue.toText = [] (double v) { return juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
     }
@@ -341,6 +368,11 @@ void SplishAudioProcessorEditor::updateVisibility()
     for (juce::Component* c : { (juce::Component*) scUp, (juce::Component*) scDown, (juce::Component*) scBi,
                                 (juce::Component*) &scatterAmount, (juce::Component*) &scatterChance })
         if (c != nullptr) c->setVisible (scatterTab);
+
+    const bool velocityTab = curveEditor.getActive() == Velocity;
+    for (juce::Component* c : { (juce::Component*) velUp, (juce::Component*) velDown, (juce::Component*) velBi,
+                                (juce::Component*) &velBase, (juce::Component*) &velAmount, (juce::Component*) &velChance })
+        if (c != nullptr) c->setVisible (velocityTab);
 }
 
 //==============================================================================
@@ -361,6 +393,7 @@ void SplishAudioProcessorEditor::refreshFromPattern()
 
     if (pattern != nullptr)
     {
+        timeline.bpm = host.bpm;
         timeline.setClip (pattern->clip.length, pattern->clip.beats, host.beatsPerBar, params.triplets);
         pianoRoll.setPattern (pattern);
     }
@@ -511,7 +544,9 @@ void SplishAudioProcessorEditor::resized()
     {
         auto c = curvePanel.reduced (10, 8);
         auto tabRow = c.removeFromTop (28);
-        overlay.setBounds (tabRow.removeFromRight (130));
+        overlay.setBounds (tabRow.removeFromRight (120));
+        tabRow.removeFromRight (6);
+        gridBox.setBounds (tabRow.removeFromRight (120));
         tabRow.removeFromRight (10);
         const int tw = tabRow.getWidth() / NumCurves;
         for (int i = 0; i < NumCurves; ++i)
@@ -526,6 +561,20 @@ void SplishAudioProcessorEditor::resized()
         fieldRow.removeFromLeft (8);
         nodeValue.setBounds (fieldRow.removeFromLeft (150));
         fieldRow.removeFromLeft (24);
+        {
+            auto v = fieldRow;
+            velBase.setBounds (v.removeFromLeft (110));
+            v.removeFromLeft (8);
+            velUp->setBounds (v.removeFromLeft (50).reduced (0, 6));
+            v.removeFromLeft (4);
+            velDown->setBounds (v.removeFromLeft (62).reduced (0, 6));
+            v.removeFromLeft (4);
+            velBi->setBounds (v.removeFromLeft (78).reduced (0, 6));
+            v.removeFromLeft (8);
+            velAmount.setBounds (v.removeFromLeft (120));
+            v.removeFromLeft (8);
+            velChance.setBounds (v.removeFromLeft (120));
+        }
         scUp->setBounds (fieldRow.removeFromLeft (50).reduced (0, 6));
         fieldRow.removeFromLeft (4);
         scDown->setBounds (fieldRow.removeFromLeft (62).reduced (0, 6));

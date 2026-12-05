@@ -35,7 +35,7 @@ private:
     void selectTab (Splish::CurveId);
     void dragClipOut();
 
-    juce::TextButton& makeToggle (const juce::String& text, juce::Colour accent);
+    juce::TextButton& makeToggle (const juce::String& buttonText, juce::Colour accent);
     void bindToggle (juce::TextButton&, const juce::String& paramId);
     void bindChoiceButtons (std::vector<juce::TextButton*>, const juce::String& paramId);
     void bindCombo (juce::ComboBox&, const juce::String& paramId);
@@ -52,14 +52,16 @@ private:
     ValueField syncLength { "Length" }, timeLength { "Length" }, noteCount { "Notes" }, maxNotes { "Max notes" };
     ValueField root { "Root" }, octaves { "Octaves" }, seed { "Seed" };
     ValueField scatterAmount { "Scatter amount" }, scatterChance { "Scatter chance" };
+    ValueField velBase { "Velocity" }, velAmount { "Vel. amount" }, velChance { "Vel. chance" };
     ValueField overlay { "Overlay" }, nodePos { "Node position" }, nodeValue { "Node value" };
 
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
     juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {};
     juce::TextButton *scUp {}, *scDown {}, *scBi {}, *newSeedBtn {};
+    juce::TextButton *velUp {}, *velDown {}, *velBi {};
     std::array<juce::TextButton*, Splish::NumCurves> tabs {};
 
-    juce::ComboBox scaleBox, chordBox, arpTypeBox;
+    juce::ComboBox scaleBox, chordBox, arpTypeBox, gridBox;
 
     std::vector<std::unique_ptr<FieldAttachment>> fieldAttachments;
     std::vector<std::unique_ptr<juce::ButtonParameterAttachment>> buttonAttachments;

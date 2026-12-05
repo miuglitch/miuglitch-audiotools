@@ -27,6 +27,10 @@ namespace SplishID
     inline const juce::String ScatterDir    = "scatter_dir";
     inline const juce::String ScatterAmount = "scatter_amount";
     inline const juce::String ScatterChance = "scatter_chance";
+    inline const juce::String Velocity      = "velocity";
+    inline const juce::String VelocityDir   = "velocity_dir";
+    inline const juce::String VelocityAmount = "velocity_amount";
+    inline const juce::String VelocityChance = "velocity_chance";
     inline const juce::String ArpOn         = "arp_on";
     inline const juce::String Chord         = "chord";
     inline const juce::String Octaves       = "octaves";
@@ -86,6 +90,8 @@ public:
 
     float getOverlayOpacity() const;
     void setOverlayOpacity (float);
+    int getGridChoice() const;
+    void setGridChoice (int);
 
 private:
     void parameterChanged (const juce::String&, float) override { markDirty(); }
@@ -103,6 +109,8 @@ private:
         std::atomic<float>* scale; std::atomic<float>* scatterDir; std::atomic<float>* scatterAmount;
         std::atomic<float>* scatterChance; std::atomic<float>* arpOn; std::atomic<float>* chord;
         std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
+        std::atomic<float>* velocity; std::atomic<float>* velocityDir; std::atomic<float>* velocityAmount;
+        std::atomic<float>* velocityChance;
     } raw {};
 
     mutable juce::CriticalSection curveLock;

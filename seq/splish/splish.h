@@ -26,12 +26,12 @@ enum class ScatterDir { Up, Down, Bipolar };
 
 enum CurveId
 {
-    Distribution,   // note density over the clip, 50% = even
+    Distribution,   // relative note density over the clip, 0..100% (flat = even)
     NoteLength,     // 0..200% of the gap to the next note
-    Pitch,          // MIDI note 0..127
+    Pitch,          // MIDI note 0..127, shifted by (root - C3)
     Scatter,        // 0..100% of the scatter amount
-    ArpAmount,      // 0..100% chance that a note is arpeggiated
-    Velocity,       // 1..127
+    ArpAmount,      // 0..100% blend from the plain note to the full arp offset
+    Velocity,       // 0..100% of the velocity scatter amount
     NumCurves
 };
 
@@ -53,7 +53,7 @@ struct SplishParams
     int maxNotes = 10000;       // safety filter on top of noteCount
 
     // Pitch
-    int rootNote = 60;          // C3
+    int rootNote = 60;          // C3. Also shifts the pitch curve: root - 60 semitones
     bool scaleEnabled = false;
     int scaleIndex = 0;
 
@@ -61,6 +61,12 @@ struct SplishParams
     ScatterDir scatterDir = ScatterDir::Bipolar;
     int scatterAmount = 12;     // semitones, 0..48
     double scatterChance = 0.0; // 0..1
+
+    // Velocity: a base value scattered like pitch
+    int velocity = 100;         // 1..127
+    ScatterDir velocityDir = ScatterDir::Bipolar;
+    int velocityAmount = 20;    // 0..126
+    double velocityChance = 0.0;
 
     // Arp
     bool arpEnabled = false;

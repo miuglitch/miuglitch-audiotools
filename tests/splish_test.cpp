@@ -213,6 +213,55 @@ static void testArp()
     CHECK (arpSequence (ArpType::ThumbUp, 3) == (std::vector<int> { 0, 1, 0, 2 }));
 }
 
+static void testRootOffset()
+{
+    SplishParams p;
+    p.noteCount = 4;
+    p.rootNote = 67;    // G3: the whole pitch curve moves up 7
+    auto pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.pitch == 67);
+    p.curves[Pitch] = Curve::line (curveY (Pitch, 48), curveY (Pitch, 72));
+    p.rootNote = 48;
+    pat = gen (p);
+    CHECK (pat.notes.front().pitch == 36);
+}
+
+static void testArpBlend()
+{
+    SplishParams p;
+    p.noteCount = 4;
+    p.arpEnabled = true;
+    p.chordIndex = 6;           // 1-3-5: 0, 4, 7 semitones
+    p.curves[ArpAmount] = Curve::flat (0.5);
+    auto pat = gen (p);
+    CHECK (pat.notes[1].pitch == 62);   // half of +4
+    CHECK (pat.notes[2].pitch == 64);   // half of +7, rounded
+}
+
+static void testVelocity()
+{
+    SplishParams p;
+    p.noteCount = 256;
+    p.velocity = 90;
+    auto pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.velocity == 90);
+
+    p.velocityChance = 1.0;
+    p.velocityAmount = 10;
+    p.velocityDir = ScatterDir::Down;
+    pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.velocity >= 80 && n.velocity <= 89);
+
+    p.velocityDir = ScatterDir::Up;
+    p.velocity = 125;
+    pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.velocity >= 126 && n.velocity <= 127);
+
+    p.curves[Velocity] = Curve::flat (0.0);
+    pat = gen (p);
+    for (auto& n : pat.notes) CHECK (n.velocity == 125);
+}
+
 static void testOverlapAndLength()
 {
     SplishParams p;
@@ -281,6 +330,9 @@ int main()
     testPitchAndScale();
     testScatter();
     testArp();
+    testRootOffset();
+    testArpBlend();
+    testVelocity();
     testOverlapAndLength();
     testCurve();
     testDeterminism();

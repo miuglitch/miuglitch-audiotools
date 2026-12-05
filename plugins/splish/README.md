@@ -14,26 +14,32 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - **Notes**: synced counts snap to musical divisions (T / D add triplet and
   dotted counts). Free counts go up to 500,000. **Max notes** caps everything.
 - **Key**: root (C3 = MIDI 60) and Ableton's scale list. With the scale on,
-  pitch, scatter and arp all stay in the scale.
+  pitch, scatter and arp all stay in the scale. Moving the root also shifts
+  the pitch curve (root − C3 semitones).
 - **Arp**: chord (scale degrees when a scale is on, intervals when not),
-  octave steps, arp type. Arp Amount curve = chance a note is arpeggiated.
-- **Seed / New seed**: scatter and random arp are repeatable until you roll a new seed.
+  octave steps, arp type. The Arp Amount curve blends each note from its
+  plain pitch (0%) to its full arp offset (100%).
+- **Velocity** (velocity tab): a base velocity scattered like pitch, with
+  up / down / bipolar, amount and chance.
+- **Seed / New seed**: the clip is baked; scatter and random arp only change when you roll a new seed.
+- MIDI input is ignored for now.
 
 Every field: drag up/down, mouse wheel, or click to type. Shift = fine.
 
 ## Curves (one editor, tabs, other curves shown behind at the overlay opacity)
 | Curve | Range | Default |
 |---|---|---|
-| Distribution | note density, 50% = even | 50% → 50% |
+| Distribution | relative note density 0–100% (any flat line is even) | 100% → 100% |
 | Note Length | 0% = 1/4096 note, 100% = back to back, 200% = overlap | 100% → 98% |
 | Pitch | a note per node | C3 → C3 |
 | Scatter | share of the scatter amount | 100% → 100% |
-| Arp Amount | chance a note gets the arp | 100% → 100% |
-| Velocity | 1–127 | 100 → 100 |
+| Arp Amount | blend toward the arp | 100% → 100% |
+| Velocity | share of the velocity scatter amount | 100% → 100% |
 
 Drag nodes, drag the small circle on a segment to bend it, drag empty space to
 draw on the grid, Shift-drag to draw steps, double-click to add or delete a
-node, right-click to delete. The editor shares the piano roll's zoom and grid.
+node, right-click to delete. The editor shares the piano roll's zoom and grid;
+the grid menu picks Auto (adapts to zoom) or a fixed division, including triplets.
 
 Piano roll: drag the ruler up/down to zoom, left/right to scroll, double-click
 the ruler to fit. Ctrl + wheel zooms, wheel scrolls.

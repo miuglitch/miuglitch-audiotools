@@ -17,6 +17,33 @@ struct Timeline
     bool beats = true;
     double beatsPerBar = 4.0;
     bool triplets = false;
+    double bpm = 120.0;
+
+    // Grid choice: 0 = adaptive, else a fixed division (see gridChoices()).
+    int gridChoice = 0;
+
+    static const juce::StringArray& gridChoices()
+    {
+        static const juce::StringArray c { "Grid: Auto", "1 Bar", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/128",
+                                           "1/2T", "1/4T", "1/8T", "1/16T", "1/32T" };
+        return c;
+    }
+
+    // Fixed grid step in units, or 0 for adaptive.
+    double fixedStep() const
+    {
+        if (gridChoice <= 0 || gridChoice >= gridChoices().size())
+            return 0.0;
+        const auto name = gridChoices()[gridChoice];
+        double b;
+        if (name == "1 Bar")
+            b = beatsPerBar;
+        else
+            b = 4.0 / name.fromFirstOccurrenceOf ("/", false, false).getIntValue();
+        if (name.endsWithChar ('T'))
+            b *= 2.0 / 3.0;
+        return beats ? b : b * 60.0 / std::max (1.0, bpm);
+    }
 
     double viewStart = 0.0, viewEnd = 16.0;
 
@@ -69,6 +96,14 @@ struct Timeline
 
     Grid grid (float widthPx, float minPx = 9.0f) const
     {
+        if (const double f = fixedStep(); f > 0.0)
+        {
+            double major = beats ? std::max (beatsPerBar, f) : f * 4.0;
+            const double unitsPerPx = (viewEnd - viewStart) / std::max (1.0f, widthPx);
+            while (major / unitsPerPx < minPx * 4)
+                major *= 2.0;
+            return { f, major };
+        }
         std::vector<double> steps;
         if (beats)
         {

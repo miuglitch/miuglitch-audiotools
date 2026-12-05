@@ -24,12 +24,12 @@ const char* curveName (CurveId id)
 std::array<Curve, NumCurves> SplishParams::defaultCurves()
 {
     std::array<Curve, NumCurves> c;
-    c[Distribution] = Curve::flat (0.5);
+    c[Distribution] = Curve::flat (1.0);
     c[NoteLength]   = Curve::line (curveY (NoteLength, 100.0), curveY (NoteLength, 98.0));
     c[Pitch]        = Curve::flat (curveY (Pitch, 60.0));
     c[Scatter]      = Curve::flat (1.0);
     c[ArpAmount]    = Curve::flat (1.0);
-    c[Velocity]     = Curve::flat (curveY (Velocity, 100.0));
+    c[Velocity]     = Curve::flat (1.0);
     return c;
 }
 
@@ -40,7 +40,6 @@ double curveValue (CurveId id, double y)
     {
         case NoteLength: return y * 200.0;
         case Pitch:      return y * 127.0;
-        case Velocity:   return 1.0 + y * 126.0;
         default:         return y * 100.0;
     }
 }
@@ -51,7 +50,6 @@ double curveY (CurveId id, double v)
     {
         case NoteLength: return std::clamp (v / 200.0, 0.0, 1.0);
         case Pitch:      return std::clamp (v / 127.0, 0.0, 1.0);
-        case Velocity:   return std::clamp ((v - 1.0) / 126.0, 0.0, 1.0);
         default:         return std::clamp (v / 100.0, 0.0, 1.0);
     }
 }
@@ -63,7 +61,6 @@ std::string curveValueText (CurveId id, double y)
     switch (id)
     {
         case Pitch:    return noteName ((int) std::lround (v));
-        case Velocity: std::snprintf (buf, sizeof buf, "%d", (int) std::lround (v)); break;
         default:       std::snprintf (buf, sizeof buf, "%.1f%%", v); break;
     }
     return buf;
@@ -169,11 +166,28 @@ namespace
         return (double) (z >> 11) * (1.0 / 9007199254740992.0);
     }
 
-    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom };
+    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue };
+
+    // Random offset of 1..range in the given direction (never 0).
+    int scatterOffset (ScatterDir dir, int range, double r)
+    {
+        switch (dir)
+        {
+            case ScatterDir::Up:   return 1 + std::min ((int) (r * range), range - 1);
+            case ScatterDir::Down: return -(1 + std::min ((int) (r * range), range - 1));
+            case ScatterDir::Bipolar:
+            {
+                const int k = std::min ((int) (r * 2 * range), 2 * range - 1);   // 0 .. 2*range-1
+                return k < range ? k - range : k - range + 1;                       // -range..-1, 1..range
+            }
+        }
+        return 0;
+    }
 
     // Note onsets (0..1 of the span) from the distribution curve, read as a
-    // density: 50% = 1x, 0% = 0.01x, 100% = 2x. Notes sit where the running
-    // density integral crosses i/N, so there is always a note at 0.
+    // relative density (0% is floored at 0.5%). Only the shape matters: any
+    // flat curve is even. Notes sit where the running density integral
+    // crosses i/N, so there is always a note at 0.
     std::vector<double> onsets (const Curve& dist, int n, double spanFraction)
     {
         constexpr int cells = 16384;
@@ -259,7 +273,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         dur = std::max (dur, clip.minNoteLength);
 
         // pitch
-        int pitch = (int) std::lround (curveValue (Pitch, curves[Pitch].eval (x)));
+        int pitch = (int) std::lround (curveValue (Pitch, curves[Pitch].eval (x))) + (root - 60);
         if (useScale)
             pitch = snapToScale (pitch, root, mask);
 
@@ -269,44 +283,40 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             const int range = (int) std::lround (std::clamp (p.scatterAmount, 0, 48) * curves[Scatter].eval (x));
             if (range > 0)
             {
-                const double r = rand01 (p.seed, (std::uint64_t) i, ScatterValue);
-                int offset = 0;
-                switch (p.scatterDir)
-                {
-                    case ScatterDir::Up:   offset = 1 + std::min ((int) (r * range), range - 1); break;
-                    case ScatterDir::Down: offset = -(1 + std::min ((int) (r * range), range - 1)); break;
-                    case ScatterDir::Bipolar:
-                    {
-                        const int k = std::min ((int) (r * 2 * range), 2 * range - 1);   // 0 .. 2*range-1
-                        offset = k < range ? k - range : k - range + 1;                     // -range..-1, 1..range
-                        break;
-                    }
-                }
+                const int offset = scatterOffset (p.scatterDir, range, rand01 (p.seed, (std::uint64_t) i, ScatterValue));
                 pitch += offset;
                 if (useScale)
                     pitch = snapToScale (pitch, root, mask);
             }
         }
 
-        const auto vel = (std::uint8_t) std::clamp ((int) std::lround (curveValue (Velocity, curves[Velocity].eval (x))), 1, 127);
+        int velocity = std::clamp (p.velocity, 1, 127);
+        if (p.velocityChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, VelocityChance) < p.velocityChance)
+        {
+            const int range = (int) std::lround (std::clamp (p.velocityAmount, 0, 126) * curves[Velocity].eval (x));
+            if (range > 0)
+                velocity += scatterOffset (p.velocityDir, range, rand01 (p.seed, (std::uint64_t) i, VelocityValue));
+        }
+        const auto vel = (std::uint8_t) std::clamp (velocity, 1, 127);
 
-        // arp
-        const bool arp = ! tones.empty()
-                         && rand01 (p.seed, (std::uint64_t) i, ArpChance) < curves[ArpAmount].eval (x);
-        if (arp && p.arpType == ArpType::Chord)
+        // arp: the amount curve blends from the plain note (0%) to the full
+        // arp offset (100%), rounded to whole scale steps / semitones
+        const double amount = std::clamp (curves[ArpAmount].eval (x), 0.0, 1.0);
+        auto blended = [&] (int tone) { return toneOffset (pitch, (int) std::lround (tone * amount)); };
+        if (! tones.empty() && p.arpType == ArpType::Chord)
         {
             for (int tone : tones)
-                out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (toneOffset (pitch, tone), useScale, root, mask), vel });
+                out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (blended (tone), useScale, root, mask), vel });
             continue;
         }
-        if (arp)
+        if (! tones.empty())
         {
             int idx;
             if (p.arpType == ArpType::Random)
                 idx = std::min ((int) (rand01 (p.seed, (std::uint64_t) i, ArpRandom) * (double) tones.size()), (int) tones.size() - 1);
             else
                 idx = arpSeq[(size_t) i % arpSeq.size()];
-            pitch = toneOffset (pitch, tones[(size_t) idx]);
+            pitch = blended (tones[(size_t) idx]);
         }
 
         out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (pitch, useScale, root, mask), vel });

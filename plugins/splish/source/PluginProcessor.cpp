@@ -10,6 +10,7 @@ namespace
     const juce::Identifier kIdAttr ("id");
     const juce::Identifier kNodesAttr ("nodes");
     const juce::Identifier kOverlayProp ("overlayOpacity");
+    const juce::Identifier kGridProp ("grid");
 
     juce::String curveToString (const Curve& c)
     {
@@ -89,6 +90,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
                                                               (float) d.scatterChance * 100.0f,
                                                               juce::AudioParameterFloatAttributes().withLabel ("%")));
 
+    integer (SplishID::Velocity, "Velocity", 1, 127, d.velocity);
+    choice (SplishID::VelocityDir, "Velocity Scatter Direction", { "Up", "Down", "Bipolar" }, (int) d.velocityDir);
+    integer (SplishID::VelocityAmount, "Velocity Scatter Amount", 0, 126, d.velocityAmount);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::VelocityChance, 1 }, "Velocity Scatter Chance",
+                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+                                                              (float) d.velocityChance * 100.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("%")));
+
     toggle (SplishID::ArpOn, "Arp On", d.arpEnabled);
     choice (SplishID::Chord, "Chord", chords, d.chordIndex);
     integer (SplishID::Octaves, "Octave Steps", 1, 4, d.octaveSteps);
@@ -114,7 +123,9 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::MaxNotes), get (SplishID::Root), get (SplishID::ScaleOn),
             get (SplishID::Scale), get (SplishID::ScatterDir), get (SplishID::ScatterAmount),
             get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
-            get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed) };
+            get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed),
+            get (SplishID::Velocity), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
+            get (SplishID::VelocityChance) };
 
     noteEnd.fill (-1);
     startThread (juce::Thread::Priority::low);
@@ -153,6 +164,10 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.octaveSteps     = (int) raw.octaves->load();
     p.arpType         = (ArpType) (int) raw.arpType->load();
     p.seed            = (std::uint32_t) raw.seed->load();
+    p.velocity        = (int) raw.velocity->load();
+    p.velocityDir     = (ScatterDir) (int) raw.velocityDir->load();
+    p.velocityAmount  = (int) raw.velocityAmount->load();
+    p.velocityChance  = raw.velocityChance->load() / 100.0;
     {
         const juce::ScopedLock sl (curveLock);
         p.curves = curves;
@@ -205,6 +220,16 @@ float SplishAudioProcessor::getOverlayOpacity() const
 void SplishAudioProcessor::setOverlayOpacity (float v)
 {
     apvts.state.setProperty (kOverlayProp, juce::jlimit (0.0f, 1.0f, v), nullptr);
+}
+
+int SplishAudioProcessor::getGridChoice() const
+{
+    return (int) apvts.state.getProperty (kGridProp, 0);
+}
+
+void SplishAudioProcessor::setGridChoice (int g)
+{
+    apvts.state.setProperty (kGridProp, g, nullptr);
 }
 
 //==============================================================================

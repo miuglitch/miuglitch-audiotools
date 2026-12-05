@@ -151,7 +151,11 @@ void ValueField::showEditor()
     editor->setText (toText ? toText (value) : juce::String (value), false);
     editor->selectAll();
     editor->onReturnKey = [this] { commitEditor(); };
-    editor->onEscapeKey = [this] { editor->onFocusLost = nullptr; juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ValueField> (this)] { if (sp) sp->editor.reset(); }); };
+    editor->onEscapeKey = [this, safeThis = juce::Component::SafePointer<ValueField> (this)]
+    {
+        editor->onFocusLost = nullptr;
+        juce::MessageManager::callAsync ([sp = safeThis] { if (sp) sp->editor.reset(); });
+    };
     editor->onFocusLost = [this] { commitEditor(); };
     editor->grabKeyboardFocus();
 }

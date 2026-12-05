@@ -121,6 +121,8 @@ void PianoRoll::paint (juce::Graphics& g)
     const auto grid = timeline.grid (w);
     auto drawGrid = [&] (double step, juce::Colour c)
     {
+        if (step / (timeline.viewEnd - timeline.viewStart) * w < 3.0)
+            return;
         g.setColour (c);
         const double first = std::ceil (timeline.viewStart / step - 1e-9) * step;
         for (double u = first; u <= timeline.viewEnd + 1e-9; u += step)
