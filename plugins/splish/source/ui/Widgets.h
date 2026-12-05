@@ -3,16 +3,12 @@
 #include "Theme.h"
 
 //==============================================================================
-// Semi-transparent black box that sits on top of the piano roll and holds
-// a few fields (note range, note count).
+// Invisible holder for the fields that sit on top of the piano roll
+// (note range, note count). The fields themselves are see-through.
 class OverlayBox : public juce::Component
 {
 public:
-    void paint (juce::Graphics& g) override
-    {
-        g.setColour (SplishTheme::black.withAlpha (0.5f));
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
-    }
+    OverlayBox() { setInterceptsMouseClicks (false, true); }
 };
 
 //==============================================================================

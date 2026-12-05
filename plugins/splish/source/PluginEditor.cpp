@@ -126,6 +126,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
         f->toText = [] (double v) { return juce::String (noteName ((int) v)); };
         f->fromText = parseNote;
     }
+    for (auto* f : { &noteMin, &noteMax, &countOverlay })
+        f->setBackgroundAlpha (0.55f);
     bindField (noteMin, SplishID::NoteMin);
     bindField (noteMax, SplishID::NoteMax);
     noteMin.setTooltip ("Lowest note Splish will output (notes fold by octaves into the range)");
@@ -714,16 +716,16 @@ void SplishAudioProcessorEditor::resized()
     pianoRoll.setBounds (r);
     {
         // overlays in the piano roll's bottom corners
-        const int h = 46;
+        const int h = 36;
         auto pr = r.reduced (8).withTrimmedLeft (PianoRoll::keyboardWidth);
         auto bottomRow = pr.removeFromBottom (h);
         rangeBox.setBounds (bottomRow.removeFromLeft (196));
         countBox.setBounds (bottomRow.removeFromRight (190));
-        auto rb = rangeBox.getLocalBounds().reduced (6);
+        auto rb = rangeBox.getLocalBounds();
         noteMin.setBounds (rb.removeFromLeft ((rb.getWidth() - 6) / 2));
         rb.removeFromLeft (6);
         noteMax.setBounds (rb);
-        countOverlay.setBounds (countBox.getLocalBounds().reduced (6));
+        countOverlay.setBounds (countBox.getLocalBounds());
     }
 
     controlsPanel = bottom.removeFromLeft (juce::jlimit (460, 600, (int) (getWidth() * 0.36)));

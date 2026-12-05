@@ -26,6 +26,7 @@ public:
     void setLinearPixels (double px) { linearPixels = px; }
     void setAccent (juce::Colour c) { accent = c; repaint(); }
     void setLabel (const juce::String& l) { label = l; repaint(); }
+    void setBackgroundAlpha (float a) { bgAlpha = a; repaint(); }
 
     void setValue (double v);   // no callback
     double getValue() const { return value; }
@@ -56,6 +57,7 @@ private:
     juce::Colour accent;
     double value = 0.0, minV = 0.0, maxV = 1.0;
     bool integer = false;
+    float bgAlpha = 1.0f;
     Mode mode = Mode::Linear;
     double linearPixels = 300.0;
 

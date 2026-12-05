@@ -49,7 +49,7 @@ void ValueField::userSet (double v)
 void ValueField::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (isMouseOverOrDragging() ? panelHi.brighter (0.06f) : panelHi);
+    g.setColour ((isMouseOverOrDragging() ? panelHi.brighter (0.06f) : panelHi).withMultipliedAlpha (bgAlpha));
     g.fillRoundedRectangle (r, 3.0f);
     g.setColour (dragging || hasKeyboardFocus (false) ? accent : line);
     g.drawRoundedRectangle (r, 3.0f, 1.0f);
