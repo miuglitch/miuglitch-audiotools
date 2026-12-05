@@ -75,7 +75,7 @@ private:
 
     std::shared_ptr<const Splish::Pattern> pattern;
     int seenVersion = -1;
-    juce::Rectangle<int> controlsPanel, curvePanel, topBar, subtitleArea;
+    juce::Rectangle<int> controlsPanel, curvePanel, topBar, subtitleArea, logoArea, titleArea;
     juce::TooltipWindow tooltips { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplishAudioProcessorEditor)

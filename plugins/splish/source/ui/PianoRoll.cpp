@@ -71,6 +71,16 @@ void PianoRoll::buildRows()
         }
 }
 
+// Velocity -> note colour: dark ember at 1, full orange around 100, toward white at 127.
+static juce::Colour velocityColour (float vel01)
+{
+    vel01 = juce::jlimit (0.0f, 1.0f, vel01);
+    auto c = orange.withMultipliedBrightness (0.22f + 0.78f * std::min (1.0f, vel01 / 0.8f));
+    if (vel01 > 0.8f)
+        c = c.interpolatedWith (juce::Colour (0xffffe2c4), (vel01 - 0.8f) / 0.2f * 0.75f);
+    return c;
+}
+
 static bool isBlack (int p)
 {
     const int pc = p % 12;
@@ -216,9 +226,9 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
             const int x0 = juce::jlimit (0, cols - 1, (int) timeline.toX (it->start, w));
             const int x1 = juce::jlimit (0, cols - 1, (int) timeline.toX (e, w));
             auto* row = cells.data() + (size_t) r * (size_t) cols;
-            for (int x = x0; x <= x1; ++x) row[x] = 1;
+            const auto v = (std::uint8_t) juce::jmax (1, (int) it->velocity);
+            for (int x = x0; x <= x1; ++x) row[x] = std::max (row[x], v);
         }
-        g.setColour (orange);
         for (int r = 0; r < numRows; ++r)
         {
             const auto* row = cells.data() + (size_t) r * (size_t) cols;
@@ -226,8 +236,10 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
             for (int x = 0; x < cols;)
             {
                 if (! row[x]) { ++x; continue; }
+                const int level = row[x] / 8;   // 16 brightness levels per run
                 int x1 = x;
-                while (x1 < cols && row[x1]) ++x1;
+                while (x1 < cols && row[x1] && row[x1] / 8 == level) ++x1;
+                g.setColour (velocityColour ((level * 8 + 4) / 127.0f));
                 g.fillRect (juce::Rectangle<float> ((float) (area.getX() + x), y + 0.5f, (float) (x1 - x), juce::jmax (1.0f, rowH - 1.0f)));
                 x = x1;
             }
@@ -245,7 +257,7 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
         const float x1 = area.getX() + (float) timeline.toX (e, w);
         auto rect = juce::Rectangle<float> (x0, area.getY() + r * rowH, juce::jmax (1.5f, x1 - x0), rowH).reduced (0.0f, rowH > 5 ? 0.5f : 0.0f);
         const float vel = it->velocity / 127.0f;
-        g.setColour (orange.withMultipliedBrightness (0.45f + 0.55f * vel));
+        g.setColour (velocityColour (vel));
         g.fillRoundedRectangle (rect, juce::jmin (2.0f, rowH * 0.25f));
         if (rect.getWidth() > 4 && rowH > 5)
         {

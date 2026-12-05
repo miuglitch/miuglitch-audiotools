@@ -1,6 +1,8 @@
 # Splish
 
-Procedural MIDI clip generator (plugin code `Spls`). The generator lives in
+Procedural MIDI clip generator (plugin code `Spls`).
+Fonts: Bungee (title) and Barlow Semi Condensed (interface), both SIL Open
+Font License, embedded from `assets/fonts/`. Logo: `assets/MiuLogo.svg`. The generator lives in
 `seq/splish/` with no JUCE in it, so Splæsh can run the exact same code per step.
 
 ## Using it in Ableton Live

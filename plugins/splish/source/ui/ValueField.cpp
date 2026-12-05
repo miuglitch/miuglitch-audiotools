@@ -59,7 +59,7 @@ void ValueField::paint (juce::Graphics& g)
     if (twoLine)
     {
         g.setColour (textDim);
-        g.setFont (font (10.5f, true));
+        g.setFont (font (11.5f, true));
         g.drawText (label.toUpperCase(), inner.removeFromTop (inner.getHeight() * 2 / 5), juce::Justification::bottomLeft);
     }
     g.setColour (dragging ? accent : text);

@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "MidiExport.h"
+#include "Logo.h"
 
 using namespace SplishTheme;
 using namespace Splish;
@@ -525,16 +526,25 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
     g.fillRect (controlsPanel);
     g.fillRect (curvePanel);
 
-    auto title = topBar.reduced (16, 0);
-    g.setColour (orange);
-    g.setFont (font (26.0f, true));
-    g.drawText ("SPLISH", title.removeFromLeft (120), juce::Justification::centredLeft);
+    MiuLogo::draw (g, logoArea.toFloat(), white);
+
+    {
+        const auto tf = titleFont (34.0f);
+        const auto ta = titleArea.toFloat();
+        juce::GlyphArrangement ga;
+        ga.addFittedText (tf, "SPLISH", ta.getX(), ta.getY(), ta.getWidth(), ta.getHeight(), juce::Justification::centredLeft, 1);
+        juce::Path p;
+        ga.createPath (p);
+        const auto b = p.getBounds();
+        g.setGradientFill (juce::ColourGradient (teal, b.getX(), b.getY(), blue, b.getRight(), b.getBottom(), false));
+        g.fillPath (p);
+    }
     g.setColour (textDim);
     g.setFont (font (12.0f));
     g.drawText ("procedural MIDI clips", subtitleArea, juce::Justification::centredLeft);
 
     // section labels in the controls panel
-    g.setFont (font (11.0f, true));
+    g.setFont (font (13.0f, true));
     const int rowH = (controlsPanel.getHeight() - 20) / 4;
     const char* names[] = { "LENGTH", "NOTES", "KEY", "ARP" };
     const juce::Colour cols[] = { orange, blue, teal, pink };
@@ -560,7 +570,10 @@ void SplishAudioProcessorEditor::resized()
         t.removeFromRight (8);
         synthBtn->setBounds (t.removeFromRight (80));
 
-        t.removeFromLeft (124);
+        logoArea = t.removeFromLeft (96).withSizeKeepingCentre (96, 22);
+        t.removeFromLeft (14);
+        titleArea = t.removeFromLeft (124);
+        t.removeFromLeft (14);
         dragMidi.setBounds (t.removeFromLeft (200));
         t.removeFromLeft (16);
         subtitleArea = t.removeFromLeft (200);

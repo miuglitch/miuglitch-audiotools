@@ -38,14 +38,29 @@ namespace SplishTheme
         }
     }
 
+    // Interface: Barlow Semi Condensed (readable at small sizes, compact).
+    // Title: Bungee. Both embedded, SIL Open Font License.
+    juce::Typeface::Ptr uiTypeface (bool bold);
+    juce::Typeface::Ptr titleTypeface();
+
     inline juce::Font font (float h, bool bold = false)
     {
-        return juce::Font (juce::FontOptions (h, bold ? juce::Font::bold : juce::Font::plain));
+        return juce::Font (juce::FontOptions (uiTypeface (bold)).withHeight (h * 1.08f));
+    }
+
+    inline juce::Font titleFont (float h)
+    {
+        return juce::Font (juce::FontOptions (titleTypeface()).withHeight (h));
     }
 
     class LookAndFeel : public juce::LookAndFeel_V4
     {
     public:
+        juce::Typeface::Ptr getTypefaceForFont (const juce::Font& f) override
+        {
+            return uiTypeface (f.isBold());
+        }
+
         LookAndFeel()
         {
             setColour (juce::ComboBox::backgroundColourId, panelHi);

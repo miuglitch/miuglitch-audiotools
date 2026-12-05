@@ -17,7 +17,9 @@ miuglitch_add_plugin(Splish
         source/PluginEditor.cpp
         source/PluginEditor.h
         source/ui/Theme.h
+        source/ui/Theme.cpp
         source/ui/DragButton.h
+        source/ui/Logo.h
         source/ui/Timeline.h
         source/ui/ValueField.cpp
         source/ui/ValueField.h
@@ -28,5 +30,15 @@ miuglitch_add_plugin(Splish
         source/ui/MidiExport.cpp
         source/ui/MidiExport.h)
 
-target_link_libraries(Splish PRIVATE MiuglitchSeq)
+# Fonts (SIL Open Font License, see assets/fonts/*-OFL.txt):
+#   Bungee (title), Barlow Semi Condensed (interface)
+juce_add_binary_data(SplishAssets
+    NAMESPACE SplishAssets
+    SOURCES
+        assets/fonts/Bungee-Regular.ttf
+        assets/fonts/BarlowSemiCondensed-Regular.ttf
+        assets/fonts/BarlowSemiCondensed-SemiBold.ttf)
+set_target_properties(SplishAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+target_link_libraries(Splish PRIVATE MiuglitchSeq SplishAssets)
 target_include_directories(Splish PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source/ui)
