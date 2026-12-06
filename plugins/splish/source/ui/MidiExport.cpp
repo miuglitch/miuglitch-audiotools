@@ -30,6 +30,15 @@ juce::MidiFile toMidiFile (const Splish::Pattern& p, double bpm, double beatsPer
             last = v;
         }
 
+    // pitch bend curve, written where the value changes
+    last = -1;
+    for (int i = 0; i < (int) p.pitchBend.size(); ++i)
+        if (const int v = p.pitchBend[(size_t) i]; v != last)
+        {
+            seq.addEvent (juce::MidiMessage::pitchWheel (1, v), ticks (p.clip.length * i / (double) p.pitchBend.size()));
+            last = v;
+        }
+
     seq.addEvent (juce::MidiMessage::endOfTrack(), ticks (p.clip.length));
     seq.sort();
     seq.updateMatchedPairs();

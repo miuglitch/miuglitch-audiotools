@@ -263,7 +263,7 @@ const std::vector<SyncLength>& syncLengths()
         std::vector<SyncLength> l;
         for (int d : { 64, 32, 16, 8, 4, 2 })
             l.push_back ({ "1/" + std::to_string (d), 1.0 / d, 0 });
-        for (int b = 1; b <= 128; ++b)
+        for (int b = 1; b <= 256; ++b)
             l.push_back ({ std::to_string (b) + (b == 1 ? " bar" : " bars"), 0.0, b });
         return l;
     }();

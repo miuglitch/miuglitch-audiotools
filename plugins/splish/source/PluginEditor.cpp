@@ -119,6 +119,18 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
                 o.push_back ({ (double) i, juce::String (syncLengths()[(size_t) i].name) });
         return o;
     };
+    // Manual: a Scan knob becomes the playhead (automatable)
+    manualBtn = &makeToggle ("MANUAL", orange);
+    bindToggle (*manualBtn, SplishID::LengthManual);
+    manualBtn->onClick = [this] { updateVisibility(); };
+    manualBtn->setTooltip ("Manual: scan through the clip with the Scan knob instead of the transport");
+    addChildComponent (scanKnob);
+    scanKnob.setColour (juce::Slider::rotarySliderFillColourId, orange);
+    scanKnob.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    scanKnob.setMouseDragSensitivity (300);
+    scanAttachment = std::make_unique<juce::SliderParameterAttachment> (*proc.apvts.getParameter (SplishID::Scan), scanKnob);
+    scanKnob.setDoubleClickReturnValue (true, 0.0);
+    scanKnob.setTooltip ("Scan: where in the clip the playhead is. Notes play as it passes them. Automatable");
     syncLength.setTooltip ("Clip length. Click for a list, type, or drag. Double-click: default");
     timeLength.setTooltip ("Clip length in ms or s. Type \"2.5 s\" or drag. Double-click: default");
 
@@ -310,11 +322,9 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
 
     // ---- MIDI key follow
     kfOff = &makeToggle ("OFF", blue);
-    kfDia = &makeToggle ("DIATONIC", blue);
-    kfChr = &makeToggle ("CHROMATIC", blue);
-    bindChoiceButtons ({ kfOff, kfDia, kfChr }, SplishID::KeyFollow);
-    kfDia->setTooltip ("Incoming MIDI moves the pattern by scale steps from the root, staying in the scale");
-    kfChr->setTooltip ("Incoming MIDI transposes the pattern by semitones from the root");
+    kfOn = &makeToggle ("ON", blue);
+    bindChoiceButtons ({ kfOff, kfOn }, SplishID::KeyFollow);
+    kfOn->setTooltip ("Incoming MIDI moves the pattern from the root: by scale steps with a scale on, by semitones without");
 
     retrigBtn = &makeToggle ("LATCH", teal);
     {
@@ -457,17 +467,23 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     addAndMakeVisible (gridBox);
     gridBox.addItemList (Timeline::gridChoices(), 1);
     timeline.gridChoice = proc.getGridChoice();
+    editTimeline.gridChoice = timeline.gridChoice;
     gridBox.setSelectedItemIndex (timeline.gridChoice, juce::dontSendNotification);
     gridBox.onChange = [this]
     {
         timeline.gridChoice = gridBox.getSelectedItemIndex();
+        editTimeline.gridChoice = timeline.gridChoice;
         proc.setGridChoice (timeline.gridChoice);
         timeline.changed();
+        editTimeline.changed();
     };
     gridBox.setTooltip ("Piano roll grid");
     gridBox.setColour (juce::ComboBox::backgroundColourId, juce::Colours::black.withAlpha (0.6f));
     addAndMakeVisible (fitBtn);
     fitBtn.onClick = [this] { pianoRoll.zoomToFit(); };
+    addAndMakeVisible (editFitBtn);
+    editFitBtn.onClick = [this] { editTimeline.fit(); };
+    editFitBtn.setTooltip ("Zoom out to show the whole clip");
 
     // ---- curve tabs
     for (int i = 0; i < NumCurves; ++i)
@@ -494,7 +510,7 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
         auto* tab = t < NumCurves ? tabs[(size_t) t] : laneTabs[(size_t) (t - NumCurves)];
         auto& light = tabLights[(size_t) t];
         tab->addAndMakeVisible (light);
-        tab->getProperties().set ("lightPad", 12);
+        tab->getProperties().set ("lightPad", 14);
         light.setTooltip ("Turn this tab on or off. Off bypasses everything on it");
         light.onToggle = [this, t] (bool on) { proc.setTabOn (t, on); };
     }
@@ -811,6 +827,7 @@ void SplishAudioProcessorEditor::selectTab (CurveId id)
         case Pitch:    nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String (noteName ((int) v)); }; nodeValue.fromText = parseNote; break;
         case Velocity:
         case ModWheel: nodeValue.setRange (0.0, 127.0, true); nodeValue.toText = [] (double v) { return juce::String ((int) v); }; nodeValue.fromText = nullptr; break;
+        case PitchBend: nodeValue.setRange (-100.0, 100.0, false); nodeValue.toText = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
         default:       nodeValue.setRange (0.0, 100.0, false); nodeValue.toText = [] (double v) { return juce::String (v, 1) + " %"; }; nodeValue.fromText = nullptr; break;
     }
     nodeValue.setAccent (curveColour (id));
@@ -846,6 +863,7 @@ void SplishAudioProcessorEditor::updateVisibility()
     const bool sync = syncBtn->getToggleState();
     syncLength.setVisible (sync);
     timeLength.setVisible (! sync);
+    scanKnob.setVisible (manualBtn != nullptr && manualBtn->getToggleState());
     if (tripBtn != nullptr) tripBtn->setVisible (sync);
     if (dotBtn != nullptr) dotBtn->setVisible (sync);
 
@@ -882,6 +900,9 @@ void SplishAudioProcessorEditor::updateVisibility()
     }
     laneBrowser.setVisible (laneActive());
     laneDice.setVisible (laneActive());
+    // zoom-to-fit on the editors, top-left of the plot (past the lane names)
+    editFitBtn.setBounds (editorArea.getX() + (laneActive() ? 136 : 6), editorArea.getY() + 18, 26, 26);
+    editFitBtn.toFront (false);
     if (lockChordsBtn != nullptr) lockChordsBtn->setVisible (! laneActive() && curveEditor.getActive() == Scatter);
 }
 
@@ -892,6 +913,8 @@ void SplishAudioProcessorEditor::timerCallback()
         refreshFromPattern();
     const double ph = proc.getPlayheadFraction();
     pianoRoll.setPlayhead (ph);
+    curveEditor.setPlayhead (ph);
+    laneEditor.setPlayhead (ph);
     updateHint();
 }
 
@@ -999,6 +1022,8 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     {
         timeline.bpm = host.bpm;
         timeline.setClip (pattern->clip.length, pattern->clip.beats, host.beatsPerBar, params.triplets, params.dotted);
+        editTimeline.bpm = host.bpm;
+        editTimeline.setClip (pattern->clip.length, pattern->clip.beats, host.beatsPerBar, params.triplets, params.dotted);
         pianoRoll.setPattern (pattern);
     }
     pianoRoll.setScale (params.rootNote, params.scaleEnabled ? scaleMask (params.scaleIndex) : (std::uint16_t) 0);
@@ -1193,9 +1218,27 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
         juce::Path p;
         ga.createPath (p);
         const auto b = p.getBounds();
+        // splash drops (like the 💦 emoji), drawn so they match the title on every system
+        auto drop = [] (juce::Path& d, float cx, float cy, float r, float angle)
+        {
+            juce::Path one;
+            one.startNewSubPath (0.0f, -r * 2.1f);
+            one.cubicTo (r * 0.35f, -r * 1.3f, r, -r * 0.65f, r, 0.0f);
+            one.addCentredArc (0.0f, 0.0f, r, r, 0.0f, juce::MathConstants<float>::halfPi, juce::MathConstants<float>::pi * 1.5f, false);
+            one.cubicTo (-r, -r * 0.65f, -r * 0.35f, -r * 1.3f, 0.0f, -r * 2.1f);
+            one.closeSubPath();
+            d.addPath (one, juce::AffineTransform::rotation (angle).translated (cx, cy));
+        };
+        const float h = b.getHeight();
+        const float dx = b.getRight() + h * 0.2f, dy = b.getCentreY();
+        const float tail = -2.36f;   // tips trail toward the lower left, drops fly up and right
+        drop (p, dx + h * 0.28f, dy + h * 0.18f, h * 0.23f, tail);
+        drop (p, dx + h * 0.80f, dy - h * 0.12f, h * 0.18f, tail);
+        drop (p, dx + h * 0.38f, dy - h * 0.36f, h * 0.11f, tail);
+        const auto pb = p.getBounds();
         g.setColour (shadow.withAlpha (0.45f * shadowAlpha));
         g.fillPath (p, juce::AffineTransform::translation (shadowDir().x * 2.0f, shadowDir().y * 2.0f));
-        g.setGradientFill (juce::ColourGradient (teal, b.getX(), b.getY(), blue, b.getRight(), b.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (teal, pb.getX(), pb.getY(), blue, pb.getRight(), pb.getBottom(), false));
         g.fillPath (p);
     }
     // section labels in the controls panel
@@ -1244,7 +1287,7 @@ void SplishAudioProcessorEditor::resized()
 
         logoArea = t.removeFromLeft (96).withSizeKeepingCentre (96, 22);
         t.removeFromLeft (14);
-        titleArea = t.removeFromLeft (132);
+        titleArea = t.removeFromLeft (176);
         t.removeFromLeft (14);
         dragMidi.setBounds (t.removeFromLeft (130).reduced (0, 2));
         t.removeFromLeft (24);
@@ -1334,6 +1377,10 @@ void SplishAudioProcessorEditor::resized()
         modes.removeFromLeft (4);
         timeBtn->setBounds (modes);
         lr.removeFromLeft (8);
+        scanKnob.setBounds (lr.removeFromRight (lr.getHeight()).expanded (2));
+        lr.removeFromRight (4);
+        manualBtn->setBounds (lr.removeFromRight (64));
+        lr.removeFromRight (6);
         syncLength.setBounds (lr);
         timeLength.setBounds (lr);
 
@@ -1366,10 +1413,10 @@ void SplishAudioProcessorEditor::resized()
         arpPreview.setVisible (ar.getWidth() >= 24);
 
         auto mr = row();
-        const int bw = (mr.getWidth() - 4 * 4) / 5;
-        for (auto* b : { kfOff, kfDia, kfChr, retrigBtn, holdBtn })
+        const int bw = (mr.getWidth() - 3 * 4) / 4;
+        for (auto* b : { kfOff, kfOn, retrigBtn, holdBtn })
         {
-            b->setBounds (mr.removeFromLeft (b == kfDia || b == kfChr || b == retrigBtn ? bw + 10 : bw - 15));
+            b->setBounds (mr.removeFromLeft (b == retrigBtn ? bw + 24 : bw - 8));
             mr.removeFromLeft (4);
         }
     }
@@ -1394,10 +1441,10 @@ void SplishAudioProcessorEditor::resized()
         laneDice.setBounds (tools.withTrimmedLeft (206).withWidth (32));
         lockChordsBtn->setBounds (tools.withTrimmedLeft (122).withWidth (110).reduced (0, 3));
 
+        // tab order: the note curves, the lanes, then the controller curves
         const int tw = tabRow.getWidth() / (NumCurves + 2);
-        for (int i = 0; i < NumCurves; ++i)
-            tabs[(size_t) i]->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
-        for (auto* b : laneTabs)
+        for (auto* b : { tabs[Distribution], tabs[NoteLength], tabs[Pitch], tabs[Scatter], tabs[ArpAmount], tabs[Velocity],
+                         laneTabs[0], laneTabs[1], tabs[PitchBend], tabs[ModWheel] })
             b->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
         for (int t = 0; t < NumCurves + 2; ++t)
         {
@@ -1410,6 +1457,8 @@ void SplishAudioProcessorEditor::resized()
         c.removeFromBottom (6);
         curveEditor.setBounds (c);
         laneEditor.setBounds (c);
+        editorArea = c;
+        editFitBtn.setBounds (editorArea.getX() + (laneActive() ? 136 : 6), editorArea.getY() + 18, 26, 26);
 
         nodePos.setBounds (fieldRow.removeFromLeft (150));
         fieldRow.removeFromLeft (8);

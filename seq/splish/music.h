@@ -67,7 +67,7 @@ const char* arpTypeName (ArpType t);
 std::vector<int> arpSequence (ArpType t, int numTones);
 
 //==============================================================================
-// Host-synced clip lengths: 1/64 note up to 128 bars.
+// Host-synced clip lengths: 1/64 note up to 256 bars.
 //==============================================================================
 struct SyncLength
 {

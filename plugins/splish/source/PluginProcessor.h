@@ -51,6 +51,8 @@ namespace SplishID
     inline const juce::String RetrigMaxHz   = "retrig_max_hz";
     inline const juce::String ChordsOn      = "chords_on";
     inline const juce::String LockChords    = "lock_chords";
+    inline const juce::String LengthManual  = "length_manual";
+    inline const juce::String Scan          = "scan";
 }
 
 class SplishAudioProcessor : public juce::AudioProcessor,
@@ -172,6 +174,7 @@ private:
         std::atomic<float>* distScatter; std::atomic<float>* retrigOn; std::atomic<float>* retrigPulse;
         std::atomic<float>* retrigMaxHz; std::atomic<float>* shuffle; std::atomic<float>* shuffleDiv;
         std::atomic<float>* chordsOn; std::atomic<float>* lockChords;
+        std::atomic<float>* lengthManual; std::atomic<float>* scan;
     } raw {};
 
     mutable juce::CriticalSection curveLock;
@@ -213,7 +216,8 @@ private:
     std::array<std::int64_t, 128> noteEnd {};   // sampleClock of pending note-off, -1 = idle
     std::atomic<double> playhead { -1.0 };
     bool wasRunning = false;
-    int lastModWheel = -1;
+    int lastModWheel = -1, lastPitchBend = -1;
+    double lastScanU = -1.0;   // Manual: where the Scan knob was last block (clip units)
 
     // key follow (audio thread)
     juce::MidiBuffer inputMidi;

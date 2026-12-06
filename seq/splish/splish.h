@@ -33,6 +33,7 @@ enum CurveId
     ArpAmount,      // 0..100% blend from the plain note to the full arp offset
     Velocity,       // MIDI velocity 0..127 (scatter is added on top)
     ModWheel,       // mod wheel (CC1) 0..127 over the clip; only sent once edited
+    PitchBend,      // pitch bend -100..+100% over the clip; only sent once edited
     NumCurves
 };
 
@@ -121,7 +122,7 @@ struct SplishParams
     // Tab enable lights: a curve tab that is off uses its default curve and
     // drops the controls on its tab (Distribution: scatter + shuffle, Note
     // Length: legato extend, Scatter: all pitch scatter, Velocity: scatter).
-    std::array<bool, NumCurves> curveOn { true, true, true, true, true, true, true };
+    std::array<bool, NumCurves> curveOn { true, true, true, true, true, true, true, true };
 
     std::uint32_t seed = 1;
 
@@ -185,6 +186,11 @@ struct Pattern
     std::vector<std::uint8_t> modWheel;
     static constexpr int kModWheelSteps = 2048;
     int modWheelAt (double clipFraction) const;   // -1 when empty
+
+    // Pitch bend across the clip (14-bit, 8192 = centre), same spacing as the
+    // mod wheel. Empty while the PitchBend curve is at its default.
+    std::vector<std::uint16_t> pitchBend;
+    int pitchBendAt (double clipFraction) const;  // -1 when empty
 };
 
 Pattern generate (const SplishParams&, const ClipSpec&);

@@ -13,7 +13,7 @@ LaneEditor::LaneEditor (Timeline& t) : timeline (t), accent (orange)
 
 void LaneEditor::setLane (const StepLane& l)
 {
-    if (painting || l == lane)
+    if (dragging() || l == lane)
         return;
     lane = l;
     repaint();
@@ -136,6 +136,15 @@ void LaneEditor::paint (juce::Graphics& g)
             g.drawFittedText (nameOf ? nameOf (rows[r]) : juce::String (rows[r]), row.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         }
     }
+    if (playhead >= 0.0)
+    {
+        const float x = xToScreen (playhead);
+        if (x >= a.getX() && x <= a.getRight())
+        {
+            g.setColour (white.withAlpha (0.8f));
+            g.drawVerticalLine ((int) std::round (x), a.getY(), a.getBottom());
+        }
+    }
     if (rows.empty())
     {
         g.setColour (textDim);
@@ -164,6 +173,62 @@ void LaneEditor::paintRange (double x0, double x1)
     if (onChange) onChange (lane);
 }
 
+LaneEditor::StepHit LaneEditor::hitStep (juce::Point<float> pos) const
+{
+    StepHit h;
+    const auto a = plotArea();
+    if (rows.empty() || pos.x < a.getX() || ! a.contains (pos))
+        return h;
+    const int id = rows[(size_t) rowAt (pos.y)];
+    for (size_t k = 0; k < lane.steps.size(); ++k)
+    {
+        if (lane.steps[k].id != id) continue;
+        const double x0 = lane.steps[k].x, x1 = k + 1 < lane.steps.size() ? lane.steps[k + 1].x : 1.0;
+        const float s0 = xToScreen (x0), s1 = xToScreen (x1);
+        if (pos.x < s0 - 4.0f || pos.x > s1 + 4.0f) continue;
+        const float edge = juce::jmin (6.0f, (s1 - s0) * 0.3f);
+        h.x0 = x0; h.x1 = x1; h.id = id;
+        if (std::abs (pos.x - s0) <= edge && (s1 - s0) > 10.0f)      h.part = StepHit::Left;
+        else if (std::abs (pos.x - s1) <= edge && (s1 - s0) > 10.0f) h.part = StepHit::Right;
+        else if (pos.x >= s0 && pos.x <= s1)                          h.part = StepHit::Body;
+        else continue;
+        return h;
+    }
+    return {};
+}
+
+double LaneEditor::snapX (double x) const
+{
+    return snap ? std::round (x * gridX) / gridX : x;
+}
+
+// the lane as it was when the drag began, with the grabbed step replaced by [x0, x1) = id
+void LaneEditor::setLaneFromBefore (double x0, double x1, int id)
+{
+    lane = before;
+    lane.paint (grabbed.x0, grabbed.x1, -1);
+    if (id >= 0 && x1 > x0)
+        lane.paint (juce::jlimit (0.0, 1.0, x0), juce::jlimit (0.0, 1.0, x1), id);
+    repaint();
+    if (onChange) onChange (lane);
+}
+
+void LaneEditor::mouseMove (const juce::MouseEvent& e)
+{
+    switch (hitStep (e.position).part)
+    {
+        case StepHit::Left:  setMouseCursor (trimLeftCursor); break;
+        case StepHit::Right: setMouseCursor (trimRightCursor); break;
+        case StepHit::Body:  setMouseCursor (juce::MouseCursor::DraggingHandCursor); break;
+        case StepHit::None:  setMouseCursor (juce::MouseCursor::PointingHandCursor); break;
+    }
+}
+
+void LaneEditor::mouseExit (const juce::MouseEvent&)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
 void LaneEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
@@ -171,6 +236,19 @@ void LaneEditor::mouseDown (const juce::MouseEvent& e)
         return;
     if (e.position.x < plotArea().getX())
         return;   // the name column
+    if (! e.mods.isPopupMenu() && ! e.mods.isAltDown())
+        if (const auto h = hitStep (e.position); h.part != StepHit::None)
+        {
+            // grab a drawn step: move, trim, or (click without moving) delete it
+            grabbed = h;
+            grabX = screenToX (e.position.x);
+            grabMoved = false;
+            before = lane;
+            pushUndo();
+            if (h.part == StepHit::Body)
+                setMouseCursor (grabCursor);
+            return;
+        }
     const int r = rowAt (e.position.y);
     if (r < 0 && ! e.mods.isPopupMenu())
         return;
@@ -190,6 +268,27 @@ void LaneEditor::mouseDrag (const juce::MouseEvent& e)
         (void) d;
         return;
     }
+    if (grabbed.part != StepHit::None)
+    {
+        if (e.getDistanceFromDragStart() > 3)
+            grabMoved = true;
+        if (! grabMoved)
+            return;
+        const double x = screenToX (e.position.x);
+        const double minLen = snap ? 1.0 / gridX : 0.005;
+        if (grabbed.part == StepHit::Body)
+        {
+            const double len = grabbed.x1 - grabbed.x0;
+            const double nx0 = juce::jlimit (0.0, juce::jmax (0.0, 1.0 - len), snapX (grabbed.x0 + (x - grabX)));
+            const int r = rowAt (e.position.y);
+            setLaneFromBefore (nx0, nx0 + len, r >= 0 ? rows[(size_t) r] : grabbed.id);
+        }
+        else if (grabbed.part == StepHit::Left)
+            setLaneFromBefore (juce::jlimit (0.0, grabbed.x1 - minLen, snapX (x)), grabbed.x1, grabbed.id);
+        else
+            setLaneFromBefore (grabbed.x0, juce::jlimit (grabbed.x0 + minLen, 1.0, snapX (x)), grabbed.id);
+        return;
+    }
     if (! painting)
         return;
     const double x = screenToX (e.position.x);
@@ -205,8 +304,21 @@ void LaneEditor::mouseDrag (const juce::MouseEvent& e)
     paintRange (lo, juce::jmin (1.0, hi));
 }
 
-void LaneEditor::mouseUp (const juce::MouseEvent&)
+void LaneEditor::mouseUp (const juce::MouseEvent& e)
 {
+    if (grabbed.part != StepHit::None)
+    {
+        if (! grabMoved)
+            setLaneFromBefore (0.0, 0.0, -1);   // a click on a step deletes it
+        grabbed = {};
+        if (undoStack.size() > 0 && undoStack.back() == lane)
+        {
+            undoStack.pop_back();
+            if (onHistoryChanged) onHistoryChanged();
+        }
+        mouseMove (e);
+        return;
+    }
     if (painting && undoStack.size() > 0 && undoStack.back() == lane)
     {
         undoStack.pop_back();   // nothing changed
@@ -289,4 +401,13 @@ void LaneEditor::randomise()
 juce::String LaneEditor::getTooltip()
 {
     return "Experimental. Click or drag in a row to set it over time (Chords need CHORD on, Arp needs ARP on). Empty steps play single notes / no arp. Right-click or Alt-drag clears back to the main setting";
+}
+
+void LaneEditor::setPlayhead (double clipFraction)
+{
+    if (std::abs (clipFraction - playhead) > 1e-6)
+    {
+        playhead = clipFraction;
+        repaint();
+    }
 }

@@ -67,7 +67,8 @@ private:
     Timeline timeline;
 
     PianoRoll pianoRoll { timeline };
-    CurveEditor curveEditor { timeline };
+    Timeline editTimeline;   // the curve / step editors zoom on their own
+    CurveEditor curveEditor { editTimeline };
 
     // fields
     ValueField syncLength { "Length" }, timeLength { "Length" }, noteCount { "Notes" };
@@ -78,15 +79,17 @@ private:
     ValueField gridX { "Grid X" }, gridY { "Grid Y" }, smooth { "Smooth" };
 
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
-    juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {}, *chordBtn {}, *lockChordsBtn {};
+    juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *manualBtn {}, *arpBtn {}, *chordBtn {}, *lockChordsBtn {};
     juce::TextButton *scUp {}, *scDown {}, *scBi {};
     DiceButton dice, laneDice;
+    juce::Slider scanKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    std::unique_ptr<juce::SliderParameterAttachment> scanAttachment;
     std::array<TabLight, Splish::NumCurves + 2> tabLights;   // curve tabs, then Chords / Arp
     void refreshTabLights();
     static constexpr int kLaneTab0 = SplishAudioProcessor::kChordTab;
     ArpPreview arpPreview;
     // key follow
-    juce::TextButton *kfOff {}, *kfDia {}, *kfChr {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};
+    juce::TextButton *kfOff {}, *kfOn {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};
     // piano roll overlays
     OverlayBox rangeBox;
     ValueField noteMin { "Lowest" }, noteMax { "Highest" };
@@ -104,10 +107,11 @@ private:
 
     juce::ComboBox scaleBox, gridBox;
     BrowserButton chordBrowser, arpBrowser;
-    FitButton fitBtn;
+    FitButton fitBtn, editFitBtn;
+    juce::Rectangle<int> editorArea;
 
     // experimental Chords / Arp lanes
-    LaneEditor laneEditor { timeline };
+    LaneEditor laneEditor { editTimeline };
     std::array<juce::TextButton*, 2> laneTabs {};
     int activeLane = -1;
     BrowserButton laneBrowser;

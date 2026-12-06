@@ -120,7 +120,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     integer (SplishID::NoteMin, "Lowest Note", 0, 127, d.noteMin);
     integer (SplishID::NoteMax, "Highest Note", 0, 127, d.noteMax);
 
-    choice (SplishID::KeyFollow, "Key Follow", { "Off", "Diatonic", "Chromatic" }, 0);
+    // On follows the key by scale steps with a scale on, by semitones without
+    choice (SplishID::KeyFollow, "Key Follow", { "Off", "On" }, 0);
     toggle (SplishID::Retrigger, "Retrigger", false);   // off = Latch
     toggle (SplishID::Hold, "Hold", false);
     toggle (SplishID::KeyVelocity, "Key Velocity", false);
@@ -132,6 +133,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
                                                               juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
                                                               juce::AudioParameterFloatAttributes().withLabel ("%")));
     choice (SplishID::ShuffleDiv, "Shuffle Resolution", { "1/2", "1/4", "1/8", "1/16", "1/32" }, 3);
+    toggle (SplishID::LengthManual, "Manual Scan", false);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::Scan, 1 }, "Scan",
+                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 0.01f), 0.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("%")));
     toggle (SplishID::RetrigOn, "Retrigger Pitch", false);
     p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::RetrigPulse, 1 }, "Retrigger Hit Length",
                                                               juce::NormalisableRange<float> (0.1f, 50.0f, 0.01f, 0.4f), 1.0f,
@@ -164,7 +169,8 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
             get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity),
             get (SplishID::DistScatter), get (SplishID::RetrigOn), get (SplishID::RetrigPulse), get (SplishID::RetrigMaxHz),
-            get (SplishID::Shuffle), get (SplishID::ShuffleDiv), get (SplishID::ChordsOn), get (SplishID::LockChords) };
+            get (SplishID::Shuffle), get (SplishID::ShuffleDiv), get (SplishID::ChordsOn), get (SplishID::LockChords),
+            get (SplishID::LengthManual), get (SplishID::Scan) };
     retrigVoices.reserve (512);
     hits.reserve (1100);
 
@@ -629,7 +635,7 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
 
     const bool isPlaying = pos && pos->getIsPlaying();
-    const int follow = (int) raw.keyFollow->load();     // 0 off, 1 diatonic, 2 chromatic
+    const int follow = (int) raw.keyFollow->load();     // 0 off, 1 on
     const bool hostStopped = wasPlaying && ! isPlaying;
     if (! wasPlaying && isPlaying)
         timeModeStart = sampleClock;
@@ -699,13 +705,16 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             gateOpen = false;
     }
 
-    const bool run = follow == 0 ? isPlaying : gateOpen;
+    const bool manual = raw.lengthManual->load() > 0.5f;
+    const bool run = follow == 0 ? (isPlaying || manual) : gateOpen;
     if (! run)
     {
         if (wasRunning)
             stopAllNotes (midi, 0);
         wasRunning = false;
         lastModWheel = -1;
+        lastPitchBend = -1;
+        lastScanU = -1.0;
         retrigVoices.clear();
         playhead = -1.0;
     }
@@ -734,8 +743,8 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const int lo = (int) raw.noteMin->load(), hi = (int) raw.noteMax->load();
         int steps = 0;
         if (follow != 0 && currentKey >= 0)
-            steps = (follow == 1 && scaleOn) ? Splish::scaleDistance (root, currentKey, root, mask) : currentKey - root;
-        const bool diatonic = follow == 1 && scaleOn;
+            steps = scaleOn ? Splish::scaleDistance (root, currentKey, root, mask) : currentKey - root;
+        const bool diatonic = scaleOn;   // key follow: scale steps with a scale, semitones without
         const bool keyVel = follow != 0 && raw.keyVelocity->load() > 0.5f;
         auto outPitch = [&] (int p)
         {
@@ -748,6 +757,8 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
         double a = std::fmod (startU, L);
         if (a < 0.0) a += L;
+        if (manual)
+            a = juce::jlimit (0.0, 1.0, (double) raw.scan->load() / 100.0) * L;
         const bool retrigOn = raw.retrigOn->load() > 0.5f;
         const double maxHz = juce::jmax (1.0f, raw.retrigMaxHz->load());
 
@@ -757,6 +768,11 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, mw), 0);
             lastModWheel = mw;
         }
+        if (const int pb = playing->pitchBendAt (a / L); pb >= 0 && pb != lastPitchBend)
+        {
+            midi.addEvent (juce::MidiMessage::pitchWheel (1, pb), 0);
+            lastPitchBend = pb;
+        }
         double remaining = numSamples / samplesPerUnit;
         double offsetU = 0.0;
         int emitted = 0;
@@ -764,53 +780,80 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         std::int64_t stackAt = -1;   // Retrigger Pitch: chord tones that start together
         int stackIndex = 0;
 
-        for (int wraps = 0; remaining > 1e-12 && wraps < 64; ++wraps)
+        auto emit = [&] (const NoteEvent& e, int off)
         {
-            const double segEnd = juce::jmin (a + remaining, L);
-            auto it = std::lower_bound (notes.begin(), notes.end(), a,
-                                        [] (const NoteEvent& e, double v) { return e.start < v; });
-            for (; it != notes.end() && it->start < segEnd && emitted < kMaxEventsPerBlock; ++it, ++emitted)
+            const int pitch = outPitch (e.pitch);
+            int vel = e.velocity;
+            if (keyVel)
+                vel = juce::jmax (1, vel * currentKeyVelocity / 127);
+            if (retrigOn)
             {
-                const int off = juce::jlimit (0, numSamples - 1, (int) ((offsetU + it->start - a) * samplesPerUnit));
-                const int pitch = outPitch (it->pitch);
-                int vel = it->velocity;
-                if (keyVel)
-                    vel = juce::jmax (1, vel * currentKeyVelocity / 127);
-                if (retrigOn)
+                // Retrigger Pitch: the note becomes a train of hits at its frequency
+                double hz = 440.0 * std::pow (2.0, (pitch - 69) / 12.0);
+                while (hz > maxHz && hz > 1.0)
+                    hz *= 0.5;   // above the cap: fold down by octaves
+                if (retrigVoices.size() < retrigVoices.capacity())
                 {
-                    // Retrigger Pitch: the note becomes a train of hits at its frequency
-                    double hz = 440.0 * std::pow (2.0, (pitch - 69) / 12.0);
-                    while (hz > maxHz && hz > 1.0)
-                        hz *= 0.5;   // above the cap: fold down by octaves
-                    if (retrigVoices.size() < retrigVoices.capacity())
-                    {
-                        RetrigVoice v;
-                        v.periodSamples = sampleRate / hz;
-                        // tones of a chord each keep their own rate; their first hits are
-                        // spread over the cycle (golden ratio) so they take turns like an
-                        // arp instead of all landing on the same sample
-                        const std::int64_t startAt = sampleClock + off;
-                        stackIndex = startAt == stackAt ? stackIndex + 1 : 0;
-                        stackAt = startAt;
-                        const double phase = std::fmod (stackIndex * 0.6180339887, 1.0);
-                        v.next = (double) startAt + phase * v.periodSamples;
-                        v.end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (it->length * samplesPerUnit));
-                        v.velocity = vel;
-                        retrigVoices.push_back (v);
-                    }
-                    continue;
+                    RetrigVoice v;
+                    v.periodSamples = sampleRate / hz;
+                    // tones of a chord each keep their own rate; their first hits are
+                    // spread over the cycle (golden ratio) so they take turns like an
+                    // arp instead of all landing on the same sample
+                    const std::int64_t startAt = sampleClock + off;
+                    stackIndex = startAt == stackAt ? stackIndex + 1 : 0;
+                    stackAt = startAt;
+                    const double phase = std::fmod (stackIndex * 0.6180339887, 1.0);
+                    v.next = (double) startAt + phase * v.periodSamples;
+                    v.end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (e.length * samplesPerUnit));
+                    v.velocity = vel;
+                    retrigVoices.push_back (v);
                 }
-                auto& end = noteEnd[(size_t) pitch];
-                if (end >= 0)
-                    midi.addEvent (juce::MidiMessage::noteOff (1, pitch),
-                                   juce::jlimit (0, off, (int) (end - sampleClock)));
-                midi.addEvent (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) vel), off);
-                end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (it->length * samplesPerUnit));
+                return;
             }
-            const double used = segEnd - a;
-            offsetU += used;
-            remaining -= used;
-            a = segEnd >= L ? 0.0 : segEnd;
+            auto& end = noteEnd[(size_t) pitch];
+            if (end >= 0)
+                midi.addEvent (juce::MidiMessage::noteOff (1, pitch),
+                               juce::jlimit (0, off, (int) (end - sampleClock)));
+            midi.addEvent (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) vel), off);
+            end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (e.length * samplesPerUnit));
+        };
+
+        if (manual)
+        {
+            // Manual: the Scan knob is the playhead. Notes play as it crosses
+            // them, either way; the host transport doesn't move it.
+            const double target = juce::jlimit (0.0, 1.0, (double) raw.scan->load() / 100.0) * L;
+            const double from = lastScanU < 0.0 ? target : lastScanU;
+            lastScanU = target;
+            if (target != from)
+            {
+                const double lo = juce::jmin (from, target), hi = juce::jmax (from, target);
+                auto it = std::lower_bound (notes.begin(), notes.end(), lo,
+                                            [] (const NoteEvent& e, double v) { return e.start < v; });
+                for (; it != notes.end() && it->start <= hi && emitted < kMaxEventsPerBlock; ++it, ++emitted)
+                {
+                    if (it->start == from) continue;   // already played when we got here
+                    const double f = (it->start - from) / (target - from);
+                    emit (*it, juce::jlimit (0, numSamples - 1, (int) (f * numSamples)));
+                }
+            }
+            a = target;
+        }
+        else
+        {
+            lastScanU = -1.0;
+            for (int wraps = 0; remaining > 1e-12 && wraps < 64; ++wraps)
+            {
+                const double segEnd = juce::jmin (a + remaining, L);
+                auto it = std::lower_bound (notes.begin(), notes.end(), a,
+                                            [] (const NoteEvent& e, double v) { return e.start < v; });
+                for (; it != notes.end() && it->start < segEnd && emitted < kMaxEventsPerBlock; ++it, ++emitted)
+                    emit (*it, juce::jlimit (0, numSamples - 1, (int) ((offsetU + it->start - a) * samplesPerUnit)));
+                const double used = segEnd - a;
+                offsetU += used;
+                remaining -= used;
+                a = segEnd >= L ? 0.0 : segEnd;
+            }
         }
         playhead = a / L;
     }
@@ -921,9 +964,16 @@ void SplishAudioProcessor::setStateInformation (const void* data, int size)
         tabOn = defaultTabsOn();
         tabOn[(size_t) kChordTab] = ! chordLane.steps.empty();
         tabOn[(size_t) kArpTab] = ! arpLane.steps.empty();
+        // stored as one bit per curve, then the two lanes (older states had fewer curves)
         const auto bits = state.getProperty ("tabsOn").toString();
-        for (int i = 0; i < juce::jmin (kNumTabs, bits.length()); ++i)
-            tabOn[(size_t) i] = bits[i] == '1';
+        if (bits.length() >= 3)
+        {
+            const int storedCurves = bits.length() - 2;
+            for (int i = 0; i < juce::jmin (storedCurves, (int) NumCurves); ++i)
+                tabOn[(size_t) i] = bits[i] == '1';
+            tabOn[(size_t) kChordTab] = bits[storedCurves] == '1';
+            tabOn[(size_t) kArpTab] = bits[storedCurves + 1] == '1';
+        }
         state.removeProperty ("tabsOn", nullptr);
     }
     state.removeChild (cs, nullptr);

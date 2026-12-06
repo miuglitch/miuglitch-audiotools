@@ -34,6 +34,7 @@ public:
     Splish::CurveId getActive() const { return active; }
     void setOverlayOpacity (float);
     void setGrid (int divisionsX, int divisionsY, bool snapOn);
+    void setPlayhead (double clipFraction);   // < 0: none
 
     // Smoothing of the active curve, 0..1 (one undo step per gesture)
     void setActiveSmooth (double);
@@ -76,6 +77,7 @@ public:
 private:
     juce::Rectangle<float> plotArea() const;
     float xToScreen (double x) const;
+    double playhead = -1.0;
     double screenToX (float sx) const;
     float yToScreen (double y) const;
     double screenToY (float sy) const;

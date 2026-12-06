@@ -360,6 +360,16 @@ void CurveEditor::paint (juce::Graphics& g)
         g.drawRect (marquee, 1.0f);
     }
 
+    if (playhead >= 0.0)
+    {
+        const float x = xToScreen (playhead);
+        if (x >= a.getX() && x <= a.getRight())
+        {
+            g.setColour (white.withAlpha (0.8f));
+            g.drawVerticalLine ((int) std::round (x), a.getY(), a.getBottom());
+        }
+    }
+
     drawRecess (g, getLocalBounds().toFloat());
     g.setColour (line);
     g.drawRect (getLocalBounds());
@@ -796,4 +806,13 @@ void CurveEditor::selectAll()
     selected = 0;
     if (onSelectionChanged) onSelectionChanged();
     repaint();
+}
+
+void CurveEditor::setPlayhead (double clipFraction)
+{
+    if (std::abs (clipFraction - playhead) > 1e-6)
+    {
+        playhead = clipFraction;
+        repaint();
+    }
 }

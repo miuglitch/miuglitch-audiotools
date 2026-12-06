@@ -335,6 +335,17 @@ static void testModWheel()
     auto pat = gen (p);
     CHECK (pat.modWheel.empty());               // untouched: nothing is sent
     CHECK (pat.modWheelAt (0.5) == -1);
+    CHECK (pat.pitchBend.empty() && pat.pitchBendAt (0.5) == -1);
+    {
+        SplishParams q;
+        q.curves[PitchBend] = Curve::line (0.0, 1.0);
+        const auto pb = gen (q);
+        CHECK ((int) pb.pitchBend.size() == Pattern::kModWheelSteps);
+        CHECK (pb.pitchBendAt (0.0) < 100 && pb.pitchBendAt (0.999) > 16200);
+        CHECK (std::abs (pb.pitchBendAt (0.5) - 8192) < 20);
+        q.curveOn[PitchBend] = false;
+        CHECK (gen (q).pitchBend.empty());
+    }
     p.curves[ModWheel] = Curve::line (0.0, 1.0);
     pat = gen (p);
     CHECK ((int) pat.modWheel.size() == Pattern::kModWheelSteps);
@@ -388,6 +399,10 @@ static void testChords()
         q.arpLaneOn = true;
         q.arpLane.paint (0.5, 1.0, (int) ArpType::Up);
         CHECK (gen (q).notes.size() == 4 * 3 + 4);
+        // a lane that is on decides even with the buttons off
+        q.arpEnabled = false;
+        q.chordsEnabled = false;
+        CHECK (gen (q).notes.size() == 4 + 4);   // empty: single notes, arp step: one note each
     }
 
     // scatter after the chord: tones move one by one

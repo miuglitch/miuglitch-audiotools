@@ -104,7 +104,8 @@ namespace SplishTheme
             case 3:  return purple;   // scatter
             case 4:  return pink;     // arp amount
             case 5:  return white;    // velocity
-            default: return blue.interpolatedWith (teal, 0.5f).brighter (0.3f);   // mod wheel
+            case 6:  return blue.interpolatedWith (teal, 0.5f).brighter (0.3f);   // mod wheel
+            default: return purple.interpolatedWith (pink, 0.5f).brighter (0.35f);   // pitch bend
         }
     }
 
@@ -187,7 +188,33 @@ namespace SplishTheme
             g.setColour (b.getToggleState() ? (b.getProperties().contains ("darkText") ? juce::Colours::black : black) : text);
             // tabs with an enable light keep their text clear of it
             const int lightPad = (int) b.getProperties().getWithDefault ("lightPad", 0);
-            g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (2).reduced (2).withTrimmedLeft (lightPad), juce::Justification::centred, 1, 0.85f);
+            g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (2).reduced (2).withTrimmedLeft (lightPad), juce::Justification::centred, 1, 0.75f);
+        }
+
+        // Knobs (Scan): recessed track, value arc in the slider's accent, pointer
+        void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                               float a0, float a1, juce::Slider& s) override
+        {
+            const auto accent = s.findColour (juce::Slider::rotarySliderFillColourId);
+            auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (3.0f);
+            r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), r.getHeight()), juce::jmin (r.getWidth(), r.getHeight()));
+            const auto c = r.getCentre();
+            const float rad = r.getWidth() * 0.5f, ang = a0 + pos * (a1 - a0);
+            g.setColour (shadow.withAlpha (0.5f * shadowAlpha));
+            g.fillEllipse (r.translated (shadowDir().x, shadowDir().y));
+            g.setColour (panelHi);
+            g.fillEllipse (r.reduced (4.0f));
+            juce::Path track, value;
+            track.addCentredArc (c.x, c.y, rad - 1.5f, rad - 1.5f, 0.0f, a0, a1, true);
+            value.addCentredArc (c.x, c.y, rad - 1.5f, rad - 1.5f, 0.0f, a0, ang, true);
+            const juce::PathStrokeType st (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+            g.setColour (fieldBg);
+            g.strokePath (track, st);
+            g.setColour (accent);
+            g.strokePath (value, st);
+            const juce::Point<float> tip (c.x + std::sin (ang) * (rad - 7.0f), c.y - std::cos (ang) * (rad - 7.0f));
+            g.setColour (text);
+            g.drawLine ({ c, tip }, 2.0f);
         }
 
         void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override

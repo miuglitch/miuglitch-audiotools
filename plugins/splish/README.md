@@ -13,7 +13,7 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - SYNTH (top right) turns on a simple triangle preview synth on the audio output.
 
 ## Controls
-- **Length**: Sync (1/64 note to 128 bars) or Time (ms / s).
+- **Length**: Sync (1/64 note to 256 bars) or Time (ms / s).
 - **Notes**: synced counts snap to musical divisions (TRIP / DOTS add triplet and
   dotted counts). Free counts go up to 500,000.
 - **Key**: root (C3 = MIDI 60) and Ableton's scale list. With the scale on,
@@ -31,8 +31,8 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - **Legato extend** (note length tab): adds 0–100% of the gap to the next note
   on top of the Note Length curve. Same-pitch overlaps are cut at the next note.
 - **Seed / New seed**: the clip is baked; scatter and random arp only change when you roll a new seed.
-- **MIDI in** (key follow): Off, Diatonic (an incoming key moves the pattern by
-  scale steps from the root, staying in the scale), Chromatic (semitones).
+- **MIDI in** (key follow): Off or On. An incoming key moves the pattern from
+  the root, by scale steps with a scale on (staying in key), by semitones without.
   Last key held wins. RETRIGGER (orange) restarts the pattern on each key;
   LATCH (teal) transposes it and keeps going. HOLD keeps it playing after
   release; stop it by pressing the same key again, turning Hold off, or
@@ -63,10 +63,22 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   Retrigger Pitch, each chord note keeps its own rate and the hits interleave.
 - **Chords / Arp tabs** (experimental; the Chords lane needs CHORD on, the
   Arp lane ARP on): stepped lanes that change the chord or arp pattern over
-  time. While a lane's tab light is on it decides every step: an empty
+  time. While a lane's tab light is on it decides every step on its own,
+  whatever the CHORD / ARP buttons say: an empty
   Chords step plays single notes, an empty Arp step plays no arp. Painting a
   lane switches it on. The dice fills the grid steps with random highlighted
   entries and leaves about one in four empty.
+- **Manual** (Length row): the Scan knob (0–100%, automatable) becomes the
+  playhead. Notes play as it passes them, either way; the transport no longer
+  moves it. Clip length still applies.
+- **Pitch Bend** tab: like Mod Wheel, sends pitch bend (−100%..+100%) once
+  edited, and writes it into dragged clips.
+- **Step editing** (Chords / Arp tabs): drag a step to move it (also to
+  another row), click it to delete it, drag its ends to lengthen or shorten it
+  (the dragged step wins over its neighbours). Right-click still erases to
+  the grid.
+- **Editors** zoom on their own (independent of the piano roll), show the
+  playhead, and have their own zoom-to-fit button.
 - **Tab lights**: every curve / lane tab has a small light next to its name.
   Off bypasses the whole tab: the curve falls back to its default, and the
   controls on that tab stop acting (Distribution: scatter and shuffle; Note

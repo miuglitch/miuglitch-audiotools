@@ -18,6 +18,7 @@ const char* curveName (CurveId id)
         case ArpAmount:    return "Arp Amount";
         case Velocity:     return "Velocity";
         case ModWheel:     return "Mod Wheel";
+        case PitchBend:    return "Pitch Bend";
         case NumCurves:    break;
     }
     return "";
@@ -33,6 +34,7 @@ std::array<Curve, NumCurves> SplishParams::defaultCurves()
     c[ArpAmount]    = Curve::flat (1.0);
     c[Velocity]     = Curve::flat (curveY (Velocity, 100.0));
     c[ModWheel]     = Curve::flat (0.0);
+    c[PitchBend]    = Curve::flat (0.5);
     return c;
 }
 
@@ -44,6 +46,7 @@ double curveValue (CurveId id, double y)
         case Pitch:
         case Velocity:
         case ModWheel:   return y * 127.0;
+        case PitchBend:  return y * 200.0 - 100.0;
         default:         return y * 100.0;
     }
 }
@@ -55,6 +58,7 @@ double curveY (CurveId id, double v)
         case Pitch:
         case Velocity:
         case ModWheel:   return std::clamp (v / 127.0, 0.0, 1.0);
+        case PitchBend:  return std::clamp ((v + 100.0) / 200.0, 0.0, 1.0);
         default:         return std::clamp (v / 100.0, 0.0, 1.0);
     }
 }
@@ -68,6 +72,7 @@ std::string curveValueText (CurveId id, double y)
         case Pitch:    return noteName ((int) std::lround (v));
         case Velocity:
         case ModWheel: std::snprintf (buf, sizeof buf, "%d", (int) std::lround (v)); break;
+        case PitchBend: std::snprintf (buf, sizeof buf, "%+.1f%%", v); break;
         default:       std::snprintf (buf, sizeof buf, "%.1f%%", v); break;
     }
     return buf;
@@ -415,6 +420,14 @@ bool StepLane::operator== (const StepLane& o) const
     return true;
 }
 
+int Pattern::pitchBendAt (double x) const
+{
+    if (pitchBend.empty())
+        return -1;
+    const int i = std::clamp ((int) (x * (double) pitchBend.size()), 0, (int) pitchBend.size() - 1);
+    return pitchBend[(size_t) i];
+}
+
 int Pattern::modWheelAt (double x) const
 {
     if (modWheel.empty())
@@ -437,6 +450,16 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         {
             const double x = (i + 0.5) / Pattern::kModWheelSteps;
             out.modWheel[(size_t) i] = (std::uint8_t) std::clamp ((int) std::lround (curveValue (ModWheel, mw.eval (x))), 0, 127);
+        }
+    }
+    if (on (PitchBend) && p.curves[PitchBend] != SplishParams::defaultCurves()[PitchBend])
+    {
+        const auto pb = p.curves[PitchBend].smoothed();
+        out.pitchBend.resize ((size_t) Pattern::kModWheelSteps);
+        for (int i = 0; i < Pattern::kModWheelSteps; ++i)
+        {
+            const double x = (i + 0.5) / Pattern::kModWheelSteps;
+            out.pitchBend[(size_t) i] = (std::uint16_t) std::clamp ((int) std::lround (pb.eval (x) * 16383.0), 0, 16383);
         }
     }
     const int n = std::max (clip.count, 1);
@@ -473,9 +496,12 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         arpIdx = arpIndices (p.arpType, (int) tones.size(), n, p.seed);
     // chord / arp lanes (while on): per step chord and arp type, empty = none.
     // Tones and arp sequences per (chord, type) are built on demand.
-    const bool chordLane = p.chordLaneOn && (p.arpEnabled || chordsOnly);
-    const bool arpLane = p.arpLaneOn && p.arpEnabled;
+    // a lane that is on decides on its own, whatever the CHORD / ARP buttons say
+    const bool chordLane = p.chordLaneOn;
+    const bool arpLane = p.arpLaneOn;
     const bool lanes = chordLane || arpLane;
+    if (lanes && tones.empty())
+        tones = makeTones (p.chordIndex);
     std::map<int, std::vector<int>> laneTones;
     std::map<std::pair<int, int>, std::vector<int>> laneIdx;
     auto toneOffset = [&] (int base, int tone)
@@ -571,6 +597,8 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             hasArp = a >= 0 && a < (int) ArpType::NumTypes;   // empty step: no arp
             if (hasArp) type = (ArpType) a;
         }
+        if (hasArp && ! chordLane)
+            hasChord = true;                    // an arp step plays the main chord
         if (! hasChord) hasArp = false;         // nothing to arpeggiate
         const bool asChord = hasChord && (! hasArp || type == ArpType::Chord);
         const bool single = ! hasChord;
