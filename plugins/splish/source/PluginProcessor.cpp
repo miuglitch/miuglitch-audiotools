@@ -90,8 +90,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     choice (SplishID::Scale, "Scale", scales, d.scaleIndex);
 
     choice (SplishID::ScatterDir, "Scatter Direction", { "Up", "Down", "Bipolar" }, (int) d.scatterDir);
-    integer (SplishID::ScatterAmount, "Scatter Amount", 0, 48, d.scatterAmount);
-    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::ScatterChance, 1 }, "Scatter Chance",
+    integer (SplishID::ScatterAmount, "Scatter Range", 0, 48, d.scatterAmount);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::ScatterChance, 1 }, "Scatter Amount",
                                                               juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
                                                               (float) d.scatterChance * 100.0f,
                                                               juce::AudioParameterFloatAttributes().withLabel ("%")));
@@ -126,6 +126,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::DistScatter, 1 }, "Distribution Scatter",
                                                               juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
                                                               juce::AudioParameterFloatAttributes().withLabel ("%")));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::Shuffle, 1 }, "Shuffle",
+                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("%")));
+    choice (SplishID::ShuffleDiv, "Shuffle Resolution", { "1/2", "1/4", "1/8", "1/16", "1/32" }, 3);
     toggle (SplishID::RetrigOn, "Retrigger Pitch", false);
     p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::RetrigPulse, 1 }, "Retrigger Hit Length",
                                                               juce::NormalisableRange<float> (0.1f, 50.0f, 0.01f, 0.4f), 1.0f,
@@ -157,7 +161,8 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::VelocityChance), get (SplishID::SynthOn),
             get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
             get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity),
-            get (SplishID::DistScatter), get (SplishID::RetrigOn), get (SplishID::RetrigPulse), get (SplishID::RetrigMaxHz) };
+            get (SplishID::DistScatter), get (SplishID::RetrigOn), get (SplishID::RetrigPulse), get (SplishID::RetrigMaxHz),
+            get (SplishID::Shuffle), get (SplishID::ShuffleDiv) };
     retrigVoices.reserve (512);
     hits.reserve (1100);
 
@@ -207,6 +212,8 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.noteMin         = (int) raw.noteMin->load();
     p.noteMax         = juce::jmax (p.noteMin, (int) raw.noteMax->load());
     p.distributionScatter = raw.distScatter->load() / 100.0;
+    p.shuffle = raw.shuffle->load() / 100.0;
+    p.shuffleDivision = (int) raw.shuffleDiv->load();
     {
         const juce::ScopedLock sl (curveLock);
         p.curves = curves;
@@ -361,14 +368,15 @@ void SplishAudioProcessor::setCurveGrid (bool vertical, int divisions)
     apvts.state.setProperty (vertical ? kCurveGridYProp : kCurveGridXProp, juce::jlimit (1, 64, divisions), nullptr);
 }
 
-bool SplishAudioProcessor::getCurveSnap() const
+bool SplishAudioProcessor::getCurveSnap (int tab) const
 {
-    return (bool) apvts.state.getProperty (kCurveSnapProp, true);
+    const bool def = ! (tab == Distribution || tab == NoteLength);
+    return (bool) apvts.state.getProperty (juce::Identifier (kCurveSnapProp.toString() + juce::String (tab)), def);
 }
 
-void SplishAudioProcessor::setCurveSnap (bool on)
+void SplishAudioProcessor::setCurveSnap (int tab, bool on)
 {
-    apvts.state.setProperty (kCurveSnapProp, on, nullptr);
+    apvts.state.setProperty (juce::Identifier (kCurveSnapProp.toString() + juce::String (tab)), on, nullptr);
 }
 
 int SplishAudioProcessor::getGridChoice() const
@@ -534,7 +542,8 @@ void SplishAudioProcessor::renderRetrigger (juce::MidiBuffer& midi, int numSampl
             const double stop = (double) juce::jmin (v.end, blockEnd);
             for (; v.next < stop; v.next += v.periodSamples)
                 if (counter++ % thin == 0 && hits.size() < hits.capacity())
-                    hits.push_back ({ (int) ((std::int64_t) v.next - sampleClock), v.velocity, v.periodSamples });
+                    hits.push_back ({ (int) ((std::int64_t) v.next - sampleClock), v.velocity, v.periodSamples,
+                                      v.end - (std::int64_t) v.next });
         }
         std::sort (hits.begin(), hits.end(), [] (const Hit& x, const Hit& y) { return x.offset < y.offset; });
 
@@ -546,7 +555,9 @@ void SplishAudioProcessor::renderRetrigger (juce::MidiBuffer& midi, int numSampl
                 offAt (juce::jmin (retrigOffAt, sampleClock + at));   // end the previous hit first
             midi.addEvent (juce::MidiMessage::noteOn (1, key, (juce::uint8) juce::jlimit (1, 127, h.velocity)), at);
             retrigKey = key;
-            retrigOffAt = sampleClock + at + juce::jmax ((std::int64_t) 1, (std::int64_t) juce::jmin (pulse, h.period * 0.9));
+            // a hit never outlasts its own cycle, nor the note it belongs to
+            retrigOffAt = sampleClock + at + juce::jlimit ((std::int64_t) 1, juce::jmax ((std::int64_t) 1, h.untilEnd),
+                                                           (std::int64_t) juce::jmin (pulse, h.period * 0.9));
         }
         retrigVoices.erase (std::remove_if (retrigVoices.begin(), retrigVoices.end(),
                                             [] (const RetrigVoice& v) { return v.next >= (double) v.end; }),

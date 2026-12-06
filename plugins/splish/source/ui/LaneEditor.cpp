@@ -36,7 +36,12 @@ void LaneEditor::setGrid (int dx, bool snapOn)
 
 juce::Rectangle<float> LaneEditor::plotArea() const
 {
-    return getLocalBounds().toFloat().reduced (0.0f, 4.0f);
+    return getLocalBounds().toFloat().reduced (0.0f, 4.0f).withTrimmedLeft (kLabelW);
+}
+
+juce::Rectangle<float> LaneEditor::labelArea() const
+{
+    return getLocalBounds().toFloat().reduced (0.0f, 4.0f).withWidth (kLabelW);
 }
 
 float LaneEditor::xToScreen (double x) const
@@ -109,23 +114,33 @@ void LaneEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (cell, 2.0f, 1.0f);
     }
 
-    // row names on the left
-    g.setFont (font (juce::jlimit (10.0f, 14.0f, rowH * 0.6f), true));
-    for (size_t r = 0; r < rows.size(); ++r)
+    // row names in their own column on the left, never over the steps
     {
-        const auto row = juce::Rectangle<float> (a.getX() + 4.0f, a.getY() + rowH * (float) r, 140.0f, rowH);
-        const auto name = nameOf ? nameOf (rows[r]) : juce::String (rows[r]);
-        const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) + 8.0f;
-        g.setColour (panel.withAlpha (0.7f));
-        g.fillRoundedRectangle (row.withWidth (tw).reduced (0.0f, juce::jmax (0.0f, rowH * 0.5f - 9.0f)), 2.0f);
-        g.setColour (text);
-        g.drawText (name, row.withTrimmedLeft (4.0f), juce::Justification::centredLeft);
+        const auto la = labelArea();
+        g.setColour (panel);
+        g.fillRect (la);
+        g.setColour (shadow.withAlpha (0.6f * shadowAlpha));
+        g.drawVerticalLine ((int) la.getRight() - 1, la.getY(), la.getBottom());
+        g.setColour (line);
+        g.drawVerticalLine ((int) la.getRight(), la.getY(), la.getBottom());
+        g.setFont (font (juce::jlimit (10.0f, 14.0f, rowH * 0.6f), true));
+        for (size_t r = 0; r < rows.size(); ++r)
+        {
+            const auto row = juce::Rectangle<float> (la.getX() + 8.0f, la.getY() + rowH * (float) r, la.getWidth() - 12.0f, rowH);
+            if (r % 2 == 0)
+            {
+                g.setColour (panelHi.withAlpha (0.35f));
+                g.fillRect (row.withX (la.getX()).withWidth (la.getWidth() - 1.0f));
+            }
+            g.setColour (text);
+            g.drawFittedText (nameOf ? nameOf (rows[r]) : juce::String (rows[r]), row.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        }
     }
     if (rows.empty())
     {
         g.setColour (textDim);
         g.setFont (font (14.0f, false));
-        g.drawText ("Pick chords with the browser button above", a, juce::Justification::centred);
+        g.drawText ("Pick chords with the browser button above", getLocalBounds().toFloat(), juce::Justification::centred);
     }
 
     drawRecess (g, getLocalBounds().toFloat());
@@ -154,6 +169,8 @@ void LaneEditor::mouseDown (const juce::MouseEvent& e)
     grabKeyboardFocus();
     if (e.mods.isMiddleButtonDown())
         return;
+    if (e.position.x < plotArea().getX())
+        return;   // the name column
     const int r = rowAt (e.position.y);
     if (r < 0 && ! e.mods.isPopupMenu())
         return;

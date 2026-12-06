@@ -361,6 +361,31 @@ static void testDistributionScatter()
     CHECK (moved);
 }
 
+static void testShuffleAndScatterMoves()
+{
+    SplishParams p;
+    p.noteCount = 16;                       // 16ths over 4 beats... clip is 4 bars: 1/4 notes
+    p.syncLengthIndex = 6;                  // 1 bar
+    p.shuffle = 1.0;
+    p.shuffleDivision = 3;                  // 1/16
+    const auto pat = gen (p);
+    CHECK (near (pat.notes[0].start, 0.0));
+    CHECK (near (pat.notes[1].start, 1.0 / 3.0));   // off-beat 16th at the triplet spot
+    CHECK (near (pat.notes[2].start, 0.5));
+
+    // every note moves at Amount 100%, even with a scale and a small range
+    SplishParams q;
+    q.noteCount = 64;
+    q.scaleEnabled = true;
+    q.scaleIndex = 0;
+    q.scatterChance = 1.0;
+    q.scatterAmount = 1;
+    const auto plain = [&] { auto r = q; r.scatterChance = 0.0; return gen (r); }();
+    const auto moved = gen (q);
+    for (size_t i = 0; i < moved.notes.size(); ++i)
+        CHECK (moved.notes[i].pitch != plain.notes[i].pitch);
+}
+
 static void testLanes()
 {
     StepLane l;
@@ -456,6 +481,7 @@ int main()
     testModWheel();
     testDistributionScatter();
     testLanes();
+    testShuffleAndScatterMoves();
     testDeterminism();
     std::printf (failures == 0 ? "splish_test: all passed\n" : "splish_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

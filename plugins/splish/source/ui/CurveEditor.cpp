@@ -204,7 +204,7 @@ int CurveEditor::hitNode (juce::Point<float> p) const
 {
     const auto& n = activeCurve().nodes;
     int best = -1;
-    float bestD = kNodeRadius + 4.0f;
+    float bestD = kNodeRadius + 7.0f;
     for (int i = 0; i < (int) n.size(); ++i)
     {
         const float d = p.getDistanceFrom ({ xToScreen (n[(size_t) i].x), yToScreen (n[(size_t) i].y) });
@@ -222,7 +222,7 @@ int CurveEditor::hitHandle (juce::Point<float> p) const
             continue;
         if (xToScreen (n[(size_t) i + 1].x) - xToScreen (n[(size_t) i].x) < 18.0f)
             continue;
-        if (p.getDistanceFrom (handlePos (i)) <= 7.0f)
+        if (p.getDistanceFrom (handlePos (i)) <= 9.5f)
             return i;
     }
     return -1;

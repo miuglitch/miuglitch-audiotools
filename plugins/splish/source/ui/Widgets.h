@@ -170,8 +170,8 @@ public:
     {
         using namespace SplishTheme;
         if (hint.isEmpty()) return;
-        g.setColour (textDim);
-        g.setFont (font (13.0f, false));
+        g.setColour (text.withAlpha (0.92f));
+        g.setFont (font (13.5f, false));
         g.drawFittedText (hint, getLocalBounds().reduced (4, 0), juce::Justification::centredRight, 1);
     }
 
@@ -380,8 +380,8 @@ public:
         g.setColour (text);
         g.setFont (font (14.0f, true));
         g.drawText (title, r.removeFromTop (30.0f).reduced (12.0f, 0.0f), juce::Justification::centredLeft);
-        g.setColour (textDim);
-        g.setFont (font (13.0f, false));
+        g.setColour (text.withAlpha (0.92f));
+        g.setFont (font (13.5f, true));
         for (const auto& l : labels)
             g.drawText (l.first, l.second, juce::Justification::centredLeft);
     }

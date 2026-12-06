@@ -44,6 +44,8 @@ namespace SplishID
     inline const juce::String Hold          = "hold";
     inline const juce::String KeyVelocity   = "key_velocity";
     inline const juce::String DistScatter   = "dist_scatter";
+    inline const juce::String Shuffle       = "shuffle";
+    inline const juce::String ShuffleDiv    = "shuffle_div";
     inline const juce::String RetrigOn      = "retrig_on";
     inline const juce::String RetrigPulse   = "retrig_pulse_ms";
     inline const juce::String RetrigMaxHz   = "retrig_max_hz";
@@ -117,8 +119,10 @@ public:
     // Curve editor grid (divisions across / up) and snap. UI state, saved with the session.
     int getCurveGrid (bool vertical) const;
     void setCurveGrid (bool vertical, int divisions);
-    bool getCurveSnap() const;
-    void setCurveSnap (bool);
+    // Snap is kept per tab (curve id, or 100 / 101 for the chord / arp lanes);
+    // off by default on Distribution and Note Length.
+    bool getCurveSnap (int tab) const;
+    void setCurveSnap (int tab, bool);
 
     // "Set current as default": stored outside the preset list and loaded
     // whenever a new instance is created.
@@ -160,7 +164,7 @@ private:
         std::atomic<float>* noteMin; std::atomic<float>* noteMax; std::atomic<float>* keyFollow;
         std::atomic<float>* retrigger; std::atomic<float>* hold; std::atomic<float>* keyVelocity;
         std::atomic<float>* distScatter; std::atomic<float>* retrigOn; std::atomic<float>* retrigPulse;
-        std::atomic<float>* retrigMaxHz;
+        std::atomic<float>* retrigMaxHz; std::atomic<float>* shuffle; std::atomic<float>* shuffleDiv;
     } raw {};
 
     mutable juce::CriticalSection curveLock;
@@ -172,7 +176,7 @@ private:
     std::vector<RetrigVoice> retrigVoices;
     std::int64_t retrigOffAt = -1;     // pending note-off of the root key
     int retrigKey = -1;
-    struct Hit { int offset; int velocity; double period; };
+    struct Hit { int offset; int velocity; double period; std::int64_t untilEnd; };
     std::vector<Hit> hits;
     void renderRetrigger (juce::MidiBuffer&, int numSamples);
 

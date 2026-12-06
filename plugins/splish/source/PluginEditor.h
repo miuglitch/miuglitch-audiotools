@@ -72,7 +72,7 @@ private:
     // fields
     ValueField syncLength { "Length" }, timeLength { "Length" }, noteCount { "Notes" };
     ValueField root { "Root" }, octaves { "Octaves" }, seed { "Seed" };
-    ValueField scatterAmount { "Scatter amount" }, scatterChance { "Scatter chance" };
+    ValueField scatterAmount { "Scatter range" }, scatterChance { "Scatter amount" };
     ValueField legato { "Legato extend" }, velAmount { "Vel. scatter" }, velChance { "Vel. scatter chance" };
     ValueField overlay { "Overlay" }, nodePos { "Node position" }, nodeValue { "Node value" };
     ValueField gridX { "Grid X" }, gridY { "Grid Y" }, smooth { "Smooth" };
@@ -109,6 +109,10 @@ private:
     int activeLane = -1;
     BrowserButton laneBrowser;
     ValueField distScatter { "Scatter" };
+    ValueField shuffle { "Shuffle" };
+    juce::ComboBox shuffleDiv;
+    int snapTab() const;
+    void refreshSnap();
 
     // Retrigger Pitch (top bar) and its settings
     juce::TextButton* retrigPitchBtn {};

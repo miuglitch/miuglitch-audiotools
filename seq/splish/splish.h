@@ -29,7 +29,7 @@ enum CurveId
     Distribution,   // relative note density over the clip, 0..100% (flat = even)
     NoteLength,     // 0..100% of the gap to the next note (legatoExtend adds on top)
     Pitch,          // MIDI note 0..127, shifted by (root - C3)
-    Scatter,        // 0..100% of the scatter amount
+    Scatter,        // 0..100% of the scatter range
     ArpAmount,      // 0..100% blend from the plain note to the full arp offset
     Velocity,       // MIDI velocity 0..127 (scatter is added on top)
     ModWheel,       // mod wheel (CC1) 0..127 over the clip; only sent once edited
@@ -79,8 +79,8 @@ struct SplishParams
 
     // Scatter
     ScatterDir scatterDir = ScatterDir::Bipolar;
-    int scatterAmount = 12;     // semitones, 0..48
-    double scatterChance = 0.0; // 0..1
+    int scatterAmount = 12;     // "Scatter Range": how far a note can move, semitones 0..48
+    double scatterChance = 0.0; // "Scatter Amount" 0..1: share of notes that move (1 = every note)
 
     // Note length: extra length on top of the Note Length curve, 0..1 of the
     // gap to the next note. Same-pitch overlaps are cut at the next note.
@@ -94,6 +94,11 @@ struct SplishParams
     // Distribution scatter, 0..1: moves each note's start at random. At 1 a
     // note can move halfway to either neighbour, so notes never cross.
     double distributionScatter = 0.0;
+
+    // Shuffle (synced clips): 0..1, 1 = the off-beat moves to the triplet
+    // position. shuffleDivision: 0 = 1/2, 1 = 1/4, 2 = 1/8, 3 = 1/16, 4 = 1/32.
+    double shuffle = 0.0;
+    int shuffleDivision = 3;
 
     // Arp
     bool arpEnabled = false;

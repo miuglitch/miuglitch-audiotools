@@ -1,3 +1,4 @@
+#include <limits>
 #include "PianoRoll.h"
 #include "Theme.h"
 
@@ -18,6 +19,7 @@ juce::Rectangle<int> PianoRoll::noteArea() const
 void PianoRoll::setPattern (std::shared_ptr<const Splish::Pattern> p)
 {
     pattern = std::move (p);
+    manualPitchView = false;   // every change re-fits the view to the notes
     fitPitch();
     repaint();
 }
@@ -115,6 +117,27 @@ void PianoRoll::buildRows()
         }
 }
 
+// The scale row just above / below the visible rows (-1 if none). They are
+// only painted while a middle-drag holds the view between two rows.
+int PianoRoll::pitchForRow (int r) const
+{
+    if (rows.empty()) return -1;
+    if (r >= 0 && r < (int) rows.size()) return rows[(size_t) r];
+    if (r == -1)
+    {
+        for (int p = rows.front() + 1; p < 128; ++p)
+            if (scaleMask == 0 || Splish::inScale (p, scaleRoot, scaleMask)) return p;
+        return -1;
+    }
+    if (r == (int) rows.size())
+    {
+        for (int p = rows.back() - 1; p >= 0; --p)
+            if (scaleMask == 0 || Splish::inScale (p, scaleRoot, scaleMask)) return p;
+        return -1;
+    }
+    return -1;
+}
+
 // Velocity -> note colour: dark ember at 1, full orange around 100, toward white at 127.
 static juce::Colour velocityColour (float vel01)
 {
@@ -137,12 +160,14 @@ void PianoRoll::paint (juce::Graphics& g)
     const auto area = noteArea();
     const float w = (float) area.getWidth();
     const float rowH = rowHeight (area);
+    const float yOff = panAccum * rowH;   // smooth middle-drag between rows
 
     // rows (with a scale on, only the notes of the scale are shown)
-    for (size_t r = 0; r < rows.size(); ++r)
+    for (int r = yOff > 0.0f ? -1 : 0; r < (int) rows.size() + (yOff < 0.0f ? 1 : 0); ++r)
     {
-        const int p = rows[r];
-        const auto row = juce::Rectangle<float> ((float) area.getX(), area.getY() + r * rowH, w, rowH);
+        const int p = pitchForRow (r);
+        if (p < 0) continue;
+        const auto row = juce::Rectangle<float> ((float) area.getX(), area.getY() + (float) r * rowH + yOff, w, rowH);
         g.setColour (isBlack (p) ? bg.darker (0.12f) : bg.interpolatedWith (panelHi, 0.45f));
         g.fillRect (row);
         if (p % 12 == 0 || (scaleMask != 0 && ((p - scaleRoot) % 12 + 12) % 12 == 0))
@@ -248,6 +273,19 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
     const auto& notes = pattern->notes;
     const float w = (float) area.getWidth();
     const float rowH = rowHeight (area);
+    const float yOff = panAccum * rowH;
+    const int above = yOff > 0.0f ? pitchForRow (-1) : -1;
+    const int below = yOff < 0.0f ? pitchForRow ((int) rows.size()) : -1;
+    const int numRows = (int) rows.size();
+    // visible row of a pitch, -1 / numRows for the extra rows, or INT_MIN when hidden
+    auto rowIndex = [&] (int pitch)
+    {
+        const int r = rowOf[(size_t) pitch];
+        if (r >= 0) return r;
+        if (pitch == above) return -1;
+        if (pitch == below) return numRows;
+        return std::numeric_limits<int>::min();
+    };
 
     auto first = std::lower_bound (notes.begin(), notes.end(), timeline.viewStart - timeline.length,
                                    [] (const Splish::NoteEvent& e, double v) { return e.start < v; });
@@ -260,24 +298,23 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
         // Dense: rasterise into one cell per (pixel column, pitch row), then
         // draw horizontal runs. Cost depends on pixels, not on note count.
         const int cols = area.getWidth();
-        const int numRows = (int) rows.size();
-        std::vector<std::uint8_t> cells ((size_t) cols * (size_t) numRows, 0);
+        std::vector<std::uint8_t> cells ((size_t) cols * (size_t) (numRows + 2), 0);
         for (auto it = first; it != last; ++it)
         {
-            const int r = rowOf[it->pitch];
-            if (r < 0) continue;
+            const int r = rowIndex (it->pitch);
+            if (r == std::numeric_limits<int>::min()) continue;
             const double e = it->start + it->length;
             if (e < timeline.viewStart) continue;
             const int x0 = juce::jlimit (0, cols - 1, (int) timeline.toX (it->start, w));
             const int x1 = juce::jlimit (0, cols - 1, (int) timeline.toX (e, w));
-            auto* row = cells.data() + (size_t) r * (size_t) cols;
+            auto* row = cells.data() + (size_t) (r + 1) * (size_t) cols;
             const auto v = (std::uint8_t) juce::jmax (1, (int) it->velocity);
             for (int x = x0; x <= x1; ++x) row[x] = std::max (row[x], v);
         }
-        for (int r = 0; r < numRows; ++r)
+        for (int r = -1; r <= numRows; ++r)
         {
-            const auto* row = cells.data() + (size_t) r * (size_t) cols;
-            const float y = area.getY() + r * rowH;
+            const auto* row = cells.data() + (size_t) (r + 1) * (size_t) cols;
+            const float y = area.getY() + (float) r * rowH + yOff;
             for (int x = 0; x < cols;)
             {
                 if (! row[x]) { ++x; continue; }
@@ -294,13 +331,13 @@ void PianoRoll::drawNotes (juce::Graphics& g, juce::Rectangle<int> area)
 
     for (auto it = first; it != last; ++it)
     {
-        const int r = rowOf[it->pitch];
-        if (r < 0) continue;
+        const int r = rowIndex (it->pitch);
+        if (r == std::numeric_limits<int>::min()) continue;
         const double e = it->start + it->length;
         if (e < timeline.viewStart) continue;
         const float x0 = area.getX() + (float) timeline.toX (it->start, w);
         const float x1 = area.getX() + (float) timeline.toX (e, w);
-        auto rect = juce::Rectangle<float> (x0, area.getY() + r * rowH, juce::jmax (1.5f, x1 - x0), rowH).reduced (0.0f, rowH > 5 ? 0.5f : 0.0f);
+        auto rect = juce::Rectangle<float> (x0, area.getY() + (float) r * rowH + yOff, juce::jmax (1.5f, x1 - x0), rowH).reduced (0.0f, rowH > 5 ? 0.5f : 0.0f);
         const float vel = it->velocity / 127.0f;
         g.setColour (velocityColour (vel));
         g.fillRoundedRectangle (rect, juce::jmin (2.0f, rowH * 0.25f));
@@ -384,7 +421,8 @@ void PianoRoll::mouseDrag (const juce::MouseEvent& e)
         timeline.scrollBy (-d.x * (timeline.viewEnd - timeline.viewStart) / a.getWidth());
         if (std::abs (d.y) > 0.0f)
         {
-            // one row per row-height of mouse movement: the notes stay under the mouse
+            // the notes follow the mouse smoothly; whole rows are scrolled as they
+            // pass and the rest is painted as an offset until the button is let go
             panAccum += d.y / juce::jmax (1.0f, rowHeight (a));
             const int st = (int) panAccum;
             if (st != 0)
@@ -392,6 +430,10 @@ void PianoRoll::mouseDrag (const juce::MouseEvent& e)
                 panAccum -= (float) st;
                 scrollRows (st);
             }
+            // nothing more to show past the ends of the MIDI range
+            if ((panAccum > 0.0f && pitchForRow (-1) < 0) || (panAccum < 0.0f && pitchForRow ((int) rows.size()) < 0))
+                panAccum = 0.0f;
+            repaint();
         }
     }
     else if (drag == Drag::Out && e.getDistanceFromDragStart() > 6)
@@ -404,6 +446,14 @@ void PianoRoll::mouseDrag (const juce::MouseEvent& e)
 
 void PianoRoll::mouseUp (const juce::MouseEvent&)
 {
+    if (drag == Drag::Pan)
+    {
+        // snap to the nearest whole row again
+        const int st = (int) std::round (panAccum);
+        panAccum = 0.0f;
+        scrollRows (st);
+        repaint();
+    }
     drag = Drag::None;
 }
 

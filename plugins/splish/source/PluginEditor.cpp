@@ -383,16 +383,16 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     gridX.setTooltip ("Grid X: how many columns the curve grid has across the clip");
     gridY.setTooltip ("Grid Y: how many rows the curve grid has");
     snapBtn = &makeToggle ("SNAP", orange);
-    snapBtn->setToggleState (proc.getCurveSnap(), juce::dontSendNotification);
+    snapBtn->setToggleState (proc.getCurveSnap (Pitch), juce::dontSendNotification);
     snapBtn->onClick = [this]
     {
-        proc.setCurveSnap (snapBtn->getToggleState());
+        proc.setCurveSnap (snapTab(), snapBtn->getToggleState());
         curveEditor.setGrid ((int) gridX.getValue(), (int) gridY.getValue(), snapBtn->getToggleState());
         laneEditor.setGrid ((int) gridX.getValue(), snapBtn->getToggleState());
     };
     snapBtn->setTooltip ("Snap nodes to the curve grid. Hold Alt while dragging a node to do the opposite");
-    curveEditor.setGrid (proc.getCurveGrid (false), proc.getCurveGrid (true), proc.getCurveSnap());
-    laneEditor.setGrid (proc.getCurveGrid (false), proc.getCurveSnap());
+    curveEditor.setGrid (proc.getCurveGrid (false), proc.getCurveGrid (true), proc.getCurveSnap (Pitch));
+    laneEditor.setGrid (proc.getCurveGrid (false), proc.getCurveSnap (Pitch));
 
     smooth.setRange (0.0, 100.0, false);
     smooth.setDefault (0.0);
@@ -436,8 +436,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     velChance.setTooltip ("Chance that a note's velocity is scattered");
     for (auto* b : { scUp, scDown, scBi })
         b->setTooltip ("Pitch scatter direction");
-    scatterAmount.setTooltip ("How far notes can scatter, in semitones (snapped to the scale). The Scatter curve scales it");
-    scatterChance.setTooltip ("Chance that a note is scattered");
+    scatterAmount.setTooltip ("Scatter range: the furthest a note can travel, in semitones (snapped to the scale). The Scatter curve scales it");
+    scatterChance.setTooltip ("Scatter amount: share of notes that move. At 100% every note moves somewhere between its own pitch and the range");
 
     // ---- grid (shared by the piano roll and the curve editor)
     addAndMakeVisible (gridBox);
@@ -502,6 +502,14 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     bindField (distScatter, SplishID::DistScatter);
     distScatter.toText = [] (double v) { return juce::String (v, 1) + " %"; };
     distScatter.setTooltip ("Moves each note's start at random, up to halfway to its neighbours at 100%. Notes never overlap");
+    addChildComponent (shuffle);
+    bindField (shuffle, SplishID::Shuffle);
+    shuffle.toText = [] (double v) { return juce::String ((int) std::round (v)) + " %"; };
+    shuffle.setTooltip ("Shuffle: delays every second note of the chosen resolution. 100% pushes it onto the triplet");
+    addChildComponent (shuffleDiv);
+    bindCombo (shuffleDiv, SplishID::ShuffleDiv);
+    shuffleDiv.setTooltip ("Shuffle resolution: which note value gets swung");
+    shuffleDiv.setColour (juce::ComboBox::backgroundColourId, juce::Colours::black.withAlpha (0.6f));
 
     // ---- Retrigger Pitch (top bar)
     retrigPitchBtn = &makeToggle ("RETRIGGER PITCH", SplishTheme::red);
@@ -529,11 +537,21 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     }
     bindField (retrigPulse, SplishID::RetrigPulse);
     retrigPulse.setMode (ValueField::Mode::Log);
-    retrigPulse.toText = [] (double v) { return juce::String (v, v < 10.0 ? 2 : 1) + " ms"; };
+    // shows the rate a hit of this length implies, so the output limit is an informed choice
+    const auto hzNote = [] (double hz)
+    {
+        const int n = (int) std::lround (69.0 + 12.0 * std::log2 (juce::jmax (1.0e-3, hz) / 440.0));
+        return juce::String (hz, hz < 100.0 ? 1 : 0) + " Hz, " + juce::String (noteName (juce::jlimit (0, 127, n)));
+    };
+    retrigPulse.toText = [hzNote] (double v) { return juce::String (v, v < 10.0 ? 2 : 1) + " ms (" + hzNote (1000.0 / juce::jmax (0.01, v)) + ")"; };
     retrigPulse.setTooltip ("Length of each hit (never longer than 90% of the time between hits)");
     bindField (retrigMax, SplishID::RetrigMaxHz);
     retrigMax.setMode (ValueField::Mode::Log);
-    retrigMax.toText = [] (double v) { return juce::String ((int) v) + " Hz"; };
+    retrigMax.toText = [] (double v)
+    {
+        const int n = (int) std::lround (69.0 + 12.0 * std::log2 (juce::jmax (1.0e-3, v) / 440.0));
+        return juce::String ((int) v) + " Hz (" + juce::String (noteName (juce::jlimit (0, 127, n))) + ")";
+    };
     retrigMax.setTooltip ("Highest retrigger rate. Higher notes drop by octaves until they fit. Very dense output is thinned evenly to stay safe");
 
     overlay.setRange (0.0, 100.0, false);
@@ -690,10 +708,25 @@ void SplishAudioProcessorEditor::selectLane (int lane)
     laneBrowser.setSelected (-1, lane == 1 ? "ARP PATTERNS..." : "CHORDS...");
     laneEditor.setLane (proc.getLane (lane == 1));
     refreshLaneRows();
+    refreshSnap();
     curveEditor.setVisible (false);
     laneEditor.setVisible (true);
     updateHistoryButtons();
     updateVisibility();
+}
+
+int SplishAudioProcessorEditor::snapTab() const
+{
+    return activeLane >= 0 ? 100 + activeLane : (int) curveEditor.getActive();
+}
+
+void SplishAudioProcessorEditor::refreshSnap()
+{
+    if (snapBtn == nullptr) return;
+    const bool on = proc.getCurveSnap (snapTab());
+    snapBtn->setToggleState (on, juce::dontSendNotification);
+    curveEditor.setGrid ((int) gridX.getValue(), (int) gridY.getValue(), on);
+    laneEditor.setGrid ((int) gridX.getValue(), on);
 }
 
 void SplishAudioProcessorEditor::refreshLaneRows()
@@ -716,6 +749,7 @@ void SplishAudioProcessorEditor::selectTab (CurveId id)
     for (int i = 0; i < NumCurves; ++i)
         tabs[(size_t) i]->setToggleState (i == id, juce::dontSendNotification);
     curveEditor.setActive (id);
+    refreshSnap();
 
     switch (id)
     {
@@ -771,6 +805,8 @@ void SplishAudioProcessorEditor::updateVisibility()
         if (c != nullptr) c->setVisible (velocityTab);
     legato.setVisible (curveEditor.getActive() == NoteLength);
     distScatter.setVisible (curveEditor.getActive() == Distribution);
+    shuffle.setVisible (curveEditor.getActive() == Distribution);
+    shuffleDiv.setVisible (curveEditor.getActive() == Distribution);
 
     // lane tabs: the lane editor replaces the curve editor and its curve-only controls
     if (laneActive())
@@ -779,7 +815,7 @@ void SplishAudioProcessorEditor::updateVisibility()
                                     (juce::Component*) &scatterAmount, (juce::Component*) &scatterChance,
                                     (juce::Component*) velUp, (juce::Component*) velDown, (juce::Component*) velBi,
                                     (juce::Component*) &velAmount, (juce::Component*) &velChance, (juce::Component*) &legato,
-                                    (juce::Component*) &distScatter, (juce::Component*) &nodePos, (juce::Component*) &nodeValue,
+                                    (juce::Component*) &distScatter, (juce::Component*) &shuffle, (juce::Component*) &shuffleDiv, (juce::Component*) &nodePos, (juce::Component*) &nodeValue,
                                     (juce::Component*) &gridY, (juce::Component*) &smooth, (juce::Component*) &overlay })
             if (c != nullptr) c->setVisible (false);
     }
@@ -1114,9 +1150,10 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
     {
         const int y = controlsPanel.getY() + 10 + i * rowH;
         const float x0 = (float) controlsPanel.getX() + 10.0f, x1 = (float) controlsPanel.getRight() - 10.0f;
-        g.setColour (shadow.withAlpha (0.45f * shadowAlpha));
+        g.setColour (shadow.withAlpha (0.8f * shadowAlpha));
+        g.drawHorizontalLine (y - 1, x0, x1);
         g.drawHorizontalLine (y, x0, x1);
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.setColour (juce::Colours::white.withAlpha (0.09f));
         g.drawHorizontalLine (y + 1, x0, x1);
     }
     for (int i = 0; i < 5; ++i)
@@ -1206,7 +1243,7 @@ void SplishAudioProcessorEditor::resized()
     }
 
     {
-        const int w = 300, rowH = 40;
+        const int w = 360, rowH = 40;
         retrigPanel.setBounds (juce::Rectangle<int> (w, 30 + 2 * rowH + 24)
                                    .withPosition (retrigCog.getX() - 20, topBar.getBottom() - 4));
         auto sp = retrigPanel.getLocalBounds().reduced (18).withTrimmedTop (24);
@@ -1311,7 +1348,14 @@ void SplishAudioProcessorEditor::resized()
         nodeValue.setBounds (fieldRow.removeFromLeft (150));
         fieldRow.removeFromLeft (24);
         legato.setBounds (fieldRow.withWidth (160));
-        distScatter.setBounds (fieldRow.withWidth (160));
+        {
+            auto d = fieldRow;
+            distScatter.setBounds (d.removeFromLeft (150));
+            d.removeFromLeft (8);
+            shuffle.setBounds (d.removeFromLeft (130));
+            d.removeFromLeft (6);
+            shuffleDiv.setBounds (d.removeFromLeft (70).reduced (0, 7));
+        }
         {
             auto v = fieldRow;
             velUp->setBounds (v.removeFromLeft (50).reduced (0, 6));

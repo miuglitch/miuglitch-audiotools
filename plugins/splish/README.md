@@ -50,6 +50,12 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - **Distribution scatter** (distribution tab): moves each note's start at
   random, up to halfway to its neighbours at 100%, so notes never cross or
   overlap. Applied before note length, so gaps are still possible.
+- **Shuffle** (distribution tab): swings every second note of the chosen
+  resolution (1/2 to 1/32). 0% is straight, 100% pushes it onto the triplet.
+- **Scatter Range / Scatter Amount** (scatter tab): Range is the furthest a
+  note can travel (semitones, snapped to the scale). Amount is the share of
+  notes that move; at 100% every note moves somewhere between its own pitch
+  and the range (never snapped back onto its own pitch).
 - **Chords / Arp tabs** (experimental, need ARP on): stepped lanes that
   change the chord or arp pattern over time. The CHORDS... / ARP PATTERNS...
   button picks which ones the lane shows (click to highlight, again to
@@ -58,8 +64,9 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
 - **Retrigger Pitch** (top bar, red): instead of each note, Splish plays the
   root key over and over at the note's frequency (A at 440 Hz = 440 hits a
   second) for as long as the note lasts, for pitched drums or granular
-  sampling. The red cog sets the hit length (default 1 ms, never more than 90%
-  of the gap between hits) and the max rate (default 2,000 Hz; higher notes
+  sampling. No hit runs past the end of its note. The red cog sets the hit
+  length (default 1 ms, never more than 90% of the gap between hits; the field
+  shows the rate and note it equals) and the max rate (also shown as a note) (default 2,000 Hz; higher notes
   drop by octaves). A block never holds more than 1,024 hits; above that the
   hits are thinned evenly, so dense patterns can't flood the host. Dragged
   clips still contain the plain notes.
@@ -83,7 +90,7 @@ With a scale on, the piano roll only shows the notes of the scale.
 | Distribution | relative note density 0–100% (any flat line is even) | 100% → 100% |
 | Note Length | 0% = 1/4096 note, 100% = back to back (Legato extend adds on top) | 100% → 98% |
 | Pitch | a note per node | C3 → C3 |
-| Scatter | share of the scatter amount | 100% → 100% |
+| Scatter | share of the scatter range | 100% → 100% |
 | Arp Amount | blend toward the arp | 100% → 100% |
 | Velocity | MIDI velocity 0–127 | 100 → 100 |
 | Mod Wheel | CC1 value 0–127 | 0 → 0 (off until edited) |

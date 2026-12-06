@@ -492,6 +492,22 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             t[(size_t) i] = base[(size_t) i] + u * sc * room * 0.5;
         }
     }
+    if (const double sw = std::clamp (p.shuffle, 0.0, 1.0); sw > 0.0 && clip.beats)
+    {
+        // swing: within each pair of `division` notes, the off-beat moves from
+        // halfway toward 2/3 (triplet). The warp is monotonic, so order holds.
+        const double res = 4.0 / (double) (2 << std::clamp (p.shuffleDivision, 0, 4));   // 1/2 .. 1/32 in beats
+        const double period = 2.0 * res;
+        const double m = 0.5 + sw / 6.0;
+        for (auto& v : t)
+        {
+            const double u = v * span;
+            const double base = std::floor (u / period + 1e-12) * period;
+            double ph = (u - base) / period;
+            ph = ph < 0.5 ? ph / 0.5 * m : m + (ph - 0.5) / 0.5 * (1.0 - m);
+            v = (base + ph * period) / span;
+        }
+    }
     out.notes.reserve ((size_t) n * (p.arpEnabled && p.arpType == ArpType::Chord ? tones.size() : 1));
 
     for (int i = 0; i < n; ++i)
@@ -519,9 +535,14 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             if (range > 0)
             {
                 const int offset = scatterOffset (p.scatterDir, range, rand01 (p.seed, (std::uint64_t) i, ScatterValue));
+                const int before = pitch;
                 pitch += offset;
                 if (useScale)
+                {
                     pitch = snapToScale (pitch, root, mask);
+                    if (pitch == before)   // snapped back home: take the next scale note that way
+                        pitch = scaleStep (before, offset > 0 ? 1 : -1, root, mask);
+                }
             }
         }
 

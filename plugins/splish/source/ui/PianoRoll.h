@@ -59,6 +59,7 @@ private:
 
     void setPitchView (double lo, double hi);
     void scrollRows (int n);
+    int pitchForRow (int r) const;
 
     enum class Drag { None, Ruler, Out, Keys, Pan } drag = Drag::None;
     bool manualPitchView = false;     // the user zoomed vertically: stop auto-fitting

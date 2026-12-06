@@ -46,7 +46,9 @@ public:
     bool dragging() const { return painting; }
 
 private:
+    static constexpr float kLabelW = 130.0f;
     juce::Rectangle<float> plotArea() const;
+    juce::Rectangle<float> labelArea() const;
     float xToScreen (double x) const;
     double screenToX (float sx) const;
     int rowAt (float y) const;

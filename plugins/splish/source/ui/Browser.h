@@ -115,7 +115,7 @@ private:
                 auto captionArea = thumbArea.removeFromBottom (16.0f);
                 if (items[(size_t) i].thumbnail)
                     items[(size_t) i].thumbnail (g, thumbArea.reduced (2.0f), sel || over ? orange : orange.withAlpha (0.75f));
-                g.setColour (textDim);
+                g.setColour (text.withAlpha (0.85f));
                 g.setFont (font (11.5f, false));
                 g.drawFittedText (items[(size_t) i].caption, captionArea.toNearestInt(), juce::Justification::centred, 1);
             }

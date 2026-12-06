@@ -44,9 +44,9 @@ namespace SplishTheme
             // Sand: light brown, burnt orange, dark ink
             { 0xffd8c7a8, 0xffc9b48f, 0xffe7d9bf, 0xffa58f6b, 0xffae9a77, 0xffc6b392, 0xff2a2017, 0xff6a5843, 0xfff3ead9,
               0xffc4561c, 0xff2d6d9c, 0xff23877a, 0xff76509a, 0xffb84469, 0xff21180f, 0xfff7efe0, 0.8f },
-            // Airwolf: dark synthwave, red and cyan (hot pink as the extra)
-            { 0xff0b0814, 0xff07050d, 0xff161024, 0xff2a2142, 0xff31274b, 0xff191329, 0xfff7ecff, 0xffa898c4, 0xff040209,
-              0xffff2d3f, 0xff00d9ff, 0xff36f5c4, 0xffb468ff, 0xffff2e88, 0xffffffff, 0xff0b0714, 1.0f },
+            // Airwolf: pure greyscale, laser red and cyan (hot pink as the extra)
+            { 0xff0d0d0d, 0xff080808, 0xff1a1a1a, 0xff2e2e2e, 0xff353535, 0xff1c1c1c, 0xfff4f4f4, 0xffb0b0b0, 0xff030303,
+              0xffff1a1a, 0xff00d9ff, 0xff36f5c4, 0xffb468ff, 0xffff2e88, 0xffffffff, 0xff0a0a0a, 1.0f },
             // Cave Diver Trauma: dark marine, bioluminescent green-cyan
             { 0xff071519, 0xff041014, 0xff0e252e, 0xff1d3c47, 0xff234552, 0xff102a33, 0xffe1f4f4, 0xff8cb1b6, 0xff020a0c,
               0xff2ff0c0, 0xff2f80ff, 0xff19a6b0, 0xff7462ff, 0xffff6f61, 0xffeafffb, 0xff031013, 1.0f },
@@ -203,7 +203,7 @@ namespace SplishTheme
         }
 
         juce::Font getComboBoxFont (juce::ComboBox& b) override { return font (juce::jmin (14.0f, b.getHeight() * 0.55f)); }
-        juce::Font getPopupMenuFont() override { return font (14.0f); }
+        juce::Font getPopupMenuFont() override { return font (14.5f, true); }
 
         void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
         {
