@@ -61,9 +61,10 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   off turns ARP off. Scatter works on each chord note; **LOCK CHORDS** (Scatter
   tab) moves whole chords instead, by scale steps with the scale on. With
   Retrigger Pitch, each chord note keeps its own rate and the hits interleave.
-- **Chords / Arp tabs** (experimental; the Chords lane needs CHORD on, the Arp lane ARP on).
-  The dice next to the picker fills every grid step with a random highlighted entry: stepped lanes that
-  change the chord or arp pattern over time. The CHORDS... / ARP PATTERNS...
+- **Chords / Arp tabs** (experimental; the Chords lane needs CHORD on, the
+  Arp lane ARP on): stepped lanes that change the chord or arp pattern over
+  time. The dice next to the picker fills every grid step with a random
+  highlighted entry. The CHORDS... / ARP PATTERNS...
   button picks which ones the lane shows (click to highlight, again to
   remove); programmed steps keep their chord even if it is removed from the
   list. Grid X and Snap apply. Right-click / Alt-drag clears a range.
