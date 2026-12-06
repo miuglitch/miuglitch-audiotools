@@ -113,8 +113,10 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     syncLength.options = []
     {
         std::vector<ValueField::Option> o;
+        // doubles only (1/64 .. 1/2, 1, 2, 4 .. 128 bars); typing "5" still gives 5 bars
         for (int i = 0; i < (int) syncLengths().size(); ++i)
-            o.push_back ({ (double) i, juce::String (syncLengths()[(size_t) i].name) });
+            if (const int bars = syncLengths()[(size_t) i].bars; bars == 0 || juce::isPowerOfTwo (bars))
+                o.push_back ({ (double) i, juce::String (syncLengths()[(size_t) i].name) });
         return o;
     };
     syncLength.setTooltip ("Clip length. Click for a list, type, or drag. Double-click: default");
@@ -331,6 +333,11 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     settingsPanel.addAndMakeVisible (styleBox);
     settingsPanel.addAndMakeVisible (maxNotes);
     settingsPanel.addAndMakeVisible (*keyVelBtn);
+    tooltipsBtn = &makeToggle ("TOOLTIPS", orange);
+    settingsPanel.addAndMakeVisible (*tooltipsBtn);
+    tooltipsBtn->setToggleState (SplishAudioProcessor::getGlobalSetting ("tooltips", 1) != 0, juce::dontSendNotification);
+    tooltipsBtn->onClick = [this] { SplishAudioProcessor::setGlobalSetting ("tooltips", tooltipsBtn->getToggleState() ? 1 : 0); };
+    tooltipsBtn->setTooltip ("Show hints in the lower right for whatever is under the mouse");
     styleBox.addItemList (SplishTheme::styleNames(), 1);
     styleBox.setSelectedItemIndex (SplishAudioProcessor::getGlobalSetting ("style", 0), juce::dontSendNotification);
     styleBox.onChange = [this]
@@ -442,6 +449,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     };
     gridBox.setTooltip ("Piano roll grid");
     gridBox.setColour (juce::ComboBox::backgroundColourId, juce::Colours::black.withAlpha (0.6f));
+    addAndMakeVisible (fitBtn);
+    fitBtn.onClick = [this] { pianoRoll.zoomToFit(); };
 
     // ---- curve tabs
     for (int i = 0; i < NumCurves; ++i)
@@ -669,6 +678,11 @@ void SplishAudioProcessorEditor::updateHint()
 {
     // the hint bar shows the hint of whatever is under the mouse
     juce::String hint;
+    if (tooltipsBtn != nullptr && ! tooltipsBtn->getToggleState())
+    {
+        hintBar.setHint ({});
+        return;
+    }
     auto* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
     if (c != nullptr && (c == this || isParentOf (c)))
         for (; c != nullptr && c != this; c = c->getParentComponent())
@@ -756,7 +770,7 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     if (pattern != nullptr)
     {
         timeline.bpm = host.bpm;
-        timeline.setClip (pattern->clip.length, pattern->clip.beats, host.beatsPerBar, params.triplets);
+        timeline.setClip (pattern->clip.length, pattern->clip.beats, host.beatsPerBar, params.triplets, params.dotted);
         pianoRoll.setPattern (pattern);
     }
     pianoRoll.setScale (params.rootNote, params.scaleEnabled ? scaleMask (params.scaleIndex) : (std::uint16_t) 0);
@@ -925,8 +939,11 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
     {
         const auto rf = r.toFloat();
         dropShadow (g, rf, corner, depth);
-        g.setGradientFill (juce::ColourGradient (panel.brighter (0.06f), 0.0f, rf.getY(),
-                                                 panel.darker (0.12f), 0.0f, rf.getBottom(), false));
+        g.setColour (panel);
+        g.fillRoundedRectangle (rf, corner);
+        // lit from above: a touch lighter at the top, darker toward the bottom (any palette)
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.05f), 0.0f, rf.getY(),
+                                                 shadow.withAlpha (0.16f * shadowAlpha), 0.0f, rf.getBottom(), false));
         g.fillRoundedRectangle (rf, corner);
         g.setColour (juce::Colours::white.withAlpha (0.05f));   // lit top edge
         g.drawHorizontalLine (r.getY(), rf.getX() + corner, rf.getRight() - corner);
@@ -955,6 +972,16 @@ void SplishAudioProcessorEditor::paint (juce::Graphics& g)
     const int rowH = (controlsPanel.getHeight() - 20) / 5;
     const char* names[] = { "LENGTH", "NOTES", "KEY", "ARP", "MIDI IN" };
     const juce::Colour cols[] = { orange, blue, teal, pink, purple };
+    // engraved dividers between the rows: a shadow line with a lit line under it
+    for (int i = 1; i < 5; ++i)
+    {
+        const int y = controlsPanel.getY() + 10 + i * rowH;
+        const float x0 = (float) controlsPanel.getX() + 10.0f, x1 = (float) controlsPanel.getRight() - 10.0f;
+        g.setColour (shadow.withAlpha (0.45f * shadowAlpha));
+        g.drawHorizontalLine (y, x0, x1);
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.drawHorizontalLine (y + 1, x0, x1);
+    }
     for (int i = 0; i < 5; ++i)
     {
         auto r = juce::Rectangle<int> (controlsPanel.getX() + 12, controlsPanel.getY() + 10 + i * rowH, 70, rowH);
@@ -1006,7 +1033,10 @@ void SplishAudioProcessorEditor::resized()
     {
         // overlays in the piano roll: grid top-left, note range bottom-left
         auto pr = r.reduced (8).withTrimmedLeft (PianoRoll::keyboardWidth);
-        gridBox.setBounds (pr.withTrimmedTop (PianoRoll::rulerHeight).removeFromTop (26).removeFromLeft (104));
+        auto gridRow = pr.withTrimmedTop (PianoRoll::rulerHeight).removeFromTop (26);
+        gridBox.setBounds (gridRow.removeFromLeft (104));
+        gridRow.removeFromLeft (4);
+        fitBtn.setBounds (gridRow.removeFromLeft (26));
         auto bottomRow = pr.removeFromBottom (36);
         rangeBox.setBounds (bottomRow.removeFromLeft (196));
         auto rb = rangeBox.getLocalBounds();
@@ -1018,7 +1048,7 @@ void SplishAudioProcessorEditor::resized()
     {
         // settings panel under the cog
         const int w = 300, rowH = 40;
-        settingsPanel.setBounds (juce::Rectangle<int> (w, 30 + 3 * rowH + 24)
+        settingsPanel.setBounds (juce::Rectangle<int> (w, 30 + 4 * rowH + 24)
                                      .withPosition (cog.getRight() - w + 6, topBar.getBottom() - 4));
         auto sp = settingsPanel.getLocalBounds().reduced (18).withTrimmedTop (24);
         settingsPanel.labels.clear();
@@ -1031,6 +1061,7 @@ void SplishAudioProcessorEditor::resized()
         addRow ("Visual style", styleBox);
         addRow ("Max notes", maxNotes);
         addRow ("MIDI in", *keyVelBtn);
+        addRow ("Hints", *tooltipsBtn);
     }
 
     controlsPanel = bottom.removeFromLeft (juce::jlimit (460, 600, (int) (getWidth() * 0.36)));

@@ -26,7 +26,7 @@ namespace SplishTheme
     inline juce::Colour pink      { 0xfff15bb5 };
     inline juce::Colour white     { 0xffffffff };   // strongest contrast (dark ink on light styles)
     inline juce::Colour black     { 0xff000000 };   // text on lit buttons
-    inline juce::Colour shadow    { 0xff000000 };   // cast shadows
+    inline juce::Colour shadow    { 0xff000000 };   // cast shadows (warm brown on Sand)
     inline float shadowAlpha = 1.0f;                // light styles use softer shadows
 
     inline juce::StringArray styleNames() { return { "Default", "Sand", "Airwolf", "Cave Diver Trauma" }; }
@@ -42,10 +42,10 @@ namespace SplishTheme
               0xffff8a1f, 0xff3da5ff, 0xff2ec4b6, 0xff9b5de5, 0xfff15bb5, 0xffffffff, 0xff000000, 1.0f },
             // Sand: light brown, burnt orange, dark ink
             { 0xffd8c7a8, 0xffc9b48f, 0xffe7d9bf, 0xffa58f6b, 0xffae9a77, 0xffc6b392, 0xff2a2017, 0xff6a5843, 0xfff3ead9,
-              0xffc4561c, 0xff2d6d9c, 0xff23877a, 0xff76509a, 0xffb84469, 0xff21180f, 0xfff7efe0, 0.45f },
-            // Airwolf: dark synthwave, hot pink and cyan
-            { 0xff130d22, 0xff0e091a, 0xff231a3c, 0xff3b2c60, 0xff433467, 0xff241b3e, 0xfff7ecff, 0xffb19dd0, 0xff07040e,
-              0xffff2e88, 0xff00d9ff, 0xff36f5c4, 0xffb468ff, 0xffffb11f, 0xffffffff, 0xff0b0714, 1.0f },
+              0xffc4561c, 0xff2d6d9c, 0xff23877a, 0xff76509a, 0xffb84469, 0xff21180f, 0xfff7efe0, 0.8f },
+            // Airwolf: dark synthwave, red and cyan (hot pink as the extra)
+            { 0xff0b0814, 0xff07050d, 0xff161024, 0xff2a2142, 0xff31274b, 0xff191329, 0xfff7ecff, 0xffa898c4, 0xff040209,
+              0xffff2d3f, 0xff00d9ff, 0xff36f5c4, 0xffb468ff, 0xffff2e88, 0xffffffff, 0xff0b0714, 1.0f },
             // Cave Diver Trauma: dark marine, bioluminescent green-cyan
             { 0xff071519, 0xff041014, 0xff0e252e, 0xff1d3c47, 0xff234552, 0xff102a33, 0xffe1f4f4, 0xff8cb1b6, 0xff020a0c,
               0xff2ff0c0, 0xff2f80ff, 0xff19a6b0, 0xff7462ff, 0xffff6f61, 0xffeafffb, 0xff031013, 1.0f },
@@ -57,6 +57,7 @@ namespace SplishTheme
         orange = juce::Colour (p.orange); blue = juce::Colour (p.blue); teal = juce::Colour (p.teal);
         purple = juce::Colour (p.purple); pink = juce::Colour (p.pink); white = juce::Colour (p.white);
         black = juce::Colour (p.black); shadowAlpha = p.shadow;
+        shadow = style == 1 ? juce::Colour (0xff3b2a14) : juce::Colour (0xff000000);
     }
 
     // Light comes from slightly left of centre, tilted 5 degrees: shadows fall
@@ -70,7 +71,7 @@ namespace SplishTheme
         for (int i = 1; i <= steps; ++i)
         {
             const float t = (float) i;
-            g.setColour (shadow.withAlpha (0.11f * shadowAlpha / (float) steps * (float) (steps - i + 1)));
+            g.setColour (shadow.withAlpha (0.16f * shadowAlpha / (float) steps * (float) (steps - i + 1)));
             g.fillRoundedRectangle (r.translated (shadowDir().x * t, shadowDir().y * t).expanded (t * 0.35f), corner + t * 0.35f);
         }
     }

@@ -25,6 +25,7 @@ public:
     void setPattern (std::shared_ptr<const Splish::Pattern>);
     void setScale (int root, std::uint16_t mask);   // mask 0 = no scale shading
     void setPlayhead (double fraction);             // 0..1 of the clip, < 0 hides it
+    void zoomToFit();                               // whole clip, all notes
 
     std::function<void()> onDragOut;
 
@@ -57,6 +58,7 @@ private:
     double playhead = -1.0;
 
     void setPitchView (double lo, double hi);
+    void scrollRows (int n);
 
     enum class Drag { None, Ruler, Out, Keys, Pan } drag = Drag::None;
     bool manualPitchView = false;     // the user zoomed vertically: stop auto-fitting

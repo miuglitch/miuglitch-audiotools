@@ -88,7 +88,7 @@ private:
     juce::TextButton *saveBtn {}, *loadBtn {};
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TextButton *velUp {}, *velDown {}, *velBi {};
-    juce::TextButton *synthBtn {}, *resetBtn {}, *snapBtn {};
+    juce::TextButton *synthBtn {}, *resetBtn {}, *snapBtn {}, *tooltipsBtn {};
     ArrowButton undoBtn { false, "Undo curve edit (Ctrl+Z)" }, redoBtn { true, "Redo curve edit (Ctrl+Shift+Z)" };
     HintBar hintBar;
     std::map<juce::Button*, juce::String> buttonParams;   // for double-click defaults
@@ -97,6 +97,7 @@ private:
 
     juce::ComboBox scaleBox, gridBox;
     BrowserButton chordBrowser, arpBrowser;
+    FitButton fitBtn;
 
     // settings (cog, top right)
     CogButton cog;

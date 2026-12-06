@@ -124,7 +124,7 @@ juce::String CurveEditor::getTooltip()
         return "Drag to move (Alt: toggle snap). Double-click or Delete removes it. Ctrl-click adds to the selection";
     if (hitHandle (p) >= 0)
         return "Drag up or down to bend the segment";
-    return "Double-click to add a node. Drag to select. Shift-drag draws steps, Alt-drag draws lines. Ctrl+wheel zooms";
+    return "Double-click to add a node. Drag to select. Shift-drag draws steps, Alt-drag draws lines. Wheel zooms";
 }
 
 void CurveEditor::select (int i)
@@ -402,7 +402,7 @@ void CurveEditor::paintVelocities (juce::Graphics& g)
 void CurveEditor::mouseMove (const juce::MouseEvent& e)
 {
     if (hitNode (e.position) >= 0)
-        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);   // system cursor: follows the OS size
     else if (hitHandle (e.position) >= 0)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     else
@@ -644,7 +644,7 @@ void CurveEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
     const auto a = plotArea();
     const float dy = w.isReversed ? -w.deltaY : w.deltaY;
     const float dx = w.isReversed ? -w.deltaX : w.deltaX;
-    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown() || (! w.isSmooth && ! e.mods.isShiftDown()))
         timeline.zoomAround (timeline.toU (e.position.x - a.getX(), a.getWidth()), std::exp (-dy * 1.5));
     else
         // trackpad: sideways swipes scroll; a mouse wheel scrolls with either axis

@@ -16,7 +16,7 @@ struct Timeline
     double length = 16.0;
     bool beats = true;
     double beatsPerBar = 4.0;
-    bool triplets = false;
+    bool triplets = false, dotted = false;   // extra grid lines on top of the straight grid
     double bpm = 120.0;
 
     // Grid choice: 0 = adaptive, else a fixed division (see gridChoices()).
@@ -51,13 +51,14 @@ struct Timeline
     void changed() { for (auto& l : listeners) l(); }
 
     // Returns true when the clip length changed (and the view was refitted).
-    bool setClip (double newLength, bool isBeats, double bpb, bool trip)
+    bool setClip (double newLength, bool isBeats, double bpb, bool trip, bool dot = false)
     {
         const bool lengthChanged = std::abs (newLength - length) > 1e-12 || isBeats != beats;
         length = std::max (newLength, 1e-9);
         beats = isBeats;
         beatsPerBar = bpb;
         triplets = trip;
+        dotted = dot;
         if (lengthChanged)
             fit();
         else
@@ -107,11 +108,8 @@ struct Timeline
         std::vector<double> steps;
         if (beats)
         {
-            const double f = triplets ? 2.0 / 3.0 : 1.0;
             for (int k = 10; k >= 0; --k)
-                steps.push_back (std::ldexp (1.0, -k) * f);         // 1/1024 beat .. 1 beat
-            if (f != 1.0)
-                steps.push_back (1.0);
+                steps.push_back (std::ldexp (1.0, -k));             // 1/1024 beat .. 1 beat
             for (int b : { 1, 2, 4, 8, 16, 32, 64, 128 })
                 steps.push_back (b * beatsPerBar);
         }

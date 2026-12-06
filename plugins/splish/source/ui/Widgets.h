@@ -380,3 +380,27 @@ public:
 
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> labels;
 };
+
+//==============================================================================
+// Zoom-to-fit: orange frame with a diagonal double arrow.
+class FitButton : public juce::Button
+{
+public:
+    FitButton() : juce::Button ("Zoom to fit") { setTooltip ("Zoom out to show the whole clip and all notes"); }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace SplishTheme;
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (panelHi.withAlpha (0.75f));
+        g.fillRoundedRectangle (r, 3.0f);
+        const auto c = down ? orange.darker (0.3f) : (over ? orange.brighter (0.25f) : orange);
+        g.setColour (c);
+        g.drawRoundedRectangle (r, 3.0f, 1.2f);
+        auto a = r.reduced (r.getWidth() * 0.27f);
+        juce::Path p;
+        p.addArrow ({ a.getCentre(), a.getTopRight() }, 1.4f, 5.0f, 4.0f);
+        p.addArrow ({ a.getCentre(), a.getBottomLeft() }, 1.4f, 5.0f, 4.0f);
+        g.fillPath (p);
+    }
+};

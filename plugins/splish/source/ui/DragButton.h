@@ -14,7 +14,7 @@ public:
 
     DragButton()
     {
-        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
         setRepaintsOnMouseActivity (true);
         setTooltip ("Drag onto a MIDI track to get the clip");
     }

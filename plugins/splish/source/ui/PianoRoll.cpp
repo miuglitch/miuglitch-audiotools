@@ -52,6 +52,35 @@ void PianoRoll::setPitchView (double lo, double hi)
     repaint();
 }
 
+// Moves the pitch view by whole visible rows, keeping the number of rows, so
+// panning never changes the row height (out-of-scale rows are hidden).
+void PianoRoll::scrollRows (int n)
+{
+    if (n == 0 || rows.empty())
+        return;
+    std::vector<int> all;
+    for (int p = 0; p < 128; ++p)
+        if (scaleMask == 0 || Splish::inScale (p, scaleRoot, scaleMask))
+            all.push_back (p);
+    const int count = (int) rows.size();
+    int lo = 0;
+    while (lo < (int) all.size() && all[(size_t) lo] < rows.back()) ++lo;
+    lo = juce::jlimit (0, juce::jmax (0, (int) all.size() - count), lo + n);
+    manualPitchView = true;
+    lowPitch = all[(size_t) lo];
+    highPitch = all[(size_t) juce::jmin ((int) all.size() - 1, lo + count - 1)];
+    buildRows();
+    repaint();
+}
+
+void PianoRoll::zoomToFit()
+{
+    manualPitchView = false;
+    fitPitch();
+    timeline.fit();
+    repaint();
+}
+
 void PianoRoll::fitPitch()
 {
     if (manualPitchView)
@@ -160,6 +189,12 @@ void PianoRoll::paint (juce::Graphics& g)
             g.drawVerticalLine (area.getX() + (int) std::round (timeline.toX (u, w)), (float) area.getY(), (float) area.getBottom());
     };
     drawGrid (grid.minor, gridMinor);
+    // Trip / Dots add their own (fainter, tinted) lines on top of the straight grid
+    if (timeline.beats && timeline.fixedStep() <= 0.0)
+    {
+        if (timeline.triplets) drawGrid (grid.minor * 4.0 / 3.0, blue.withAlpha (0.18f));
+        if (timeline.dotted)   drawGrid (grid.minor * 3.0, teal.withAlpha (0.18f));
+    }
     drawGrid (grid.major, gridMajor);
 
     g.saveState();
@@ -285,7 +320,7 @@ void PianoRoll::mouseMove (const juce::MouseEvent& e)
     else if (e.y < rulerHeight && e.x >= keyboardWidth)
         setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);
     else if (noteArea().contains (e.getPosition()))
-        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
     else
         setMouseCursor (juce::MouseCursor::NormalCursor);
 }
@@ -349,13 +384,13 @@ void PianoRoll::mouseDrag (const juce::MouseEvent& e)
         timeline.scrollBy (-d.x * (timeline.viewEnd - timeline.viewStart) / a.getWidth());
         if (std::abs (d.y) > 0.0f)
         {
-            panAccum += d.y * (float) (highPitch - lowPitch) / (float) a.getHeight();
+            // one row per row-height of mouse movement: the notes stay under the mouse
+            panAccum += d.y / juce::jmax (1.0f, rowHeight (a));
             const int st = (int) panAccum;
             if (st != 0)
             {
                 panAccum -= (float) st;
-                manualPitchView = true;
-                setPitchView (lowPitch + st, highPitch + st);
+                scrollRows (st);
             }
         }
     }
@@ -390,8 +425,8 @@ juce::String PianoRoll::getTooltip()
     if (p.y < rulerHeight)
         return "Drag up/down to zoom, left/right to scroll. Double-click to fit the clip";
     if (p.x < keyboardWidth)
-        return "Drag up/down to zoom the pitch range. Double-click to fit the notes";
-    return "Drag onto a MIDI track to get the clip. Middle-drag to move around, Ctrl+wheel to zoom";
+        return "Drag up/down or use the wheel to zoom the pitch range. Double-click to fit the notes";
+    return "Drag onto a MIDI track to get the clip. Wheel zooms, middle-drag moves around, Shift+wheel scrolls";
 }
 
 void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wh)
@@ -400,20 +435,33 @@ void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     const float dy = wh.isReversed ? -wh.deltaY : wh.deltaY;
     const float dx = wh.isReversed ? -wh.deltaX : wh.deltaX;
 
-    auto scrollPitch = [this] (float semis)
+    auto scrollPitch = [this] (float rowsToMove)
     {
         // accumulate, so small trackpad deltas add up instead of jumping
-        pitchScroll += semis;
+        pitchScroll += rowsToMove;
         const int st = (int) pitchScroll;
         if (st == 0)
             return;
         pitchScroll -= (float) st;
-        manualPitchView = true;
-        setPitchView (lowPitch + st, highPitch + st);
+        scrollRows (st);
     };
 
-    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown() || (! wh.isSmooth && ! e.mods.isShiftDown()))
     {
+        if (e.x < keyboardWidth && ! wh.isSmooth)
+        {
+            // wheel over the keys zooms the pitch range around the mouse
+            const auto a = noteArea();
+            const double f = juce::jlimit (0.0, 1.0, (double) (e.position.y - a.getY()) / a.getHeight());
+            const double anchor = highPitch - f * (highPitch - lowPitch);
+            const double span = highPitch - lowPitch;
+            const double ns = juce::jlimit (6.0, 127.0, span * std::exp (-dy * 1.5));
+            const double fr = span > 0 ? (anchor - lowPitch) / span : 0.5;
+            manualPitchView = true;
+            setPitchView (anchor - fr * ns, anchor - fr * ns + ns);
+            return;
+        }
+        // mouse wheel (and Ctrl + trackpad) zooms time around the mouse
         timeline.zoomAround (timeline.toU (e.position.x - keyboardWidth, w), std::exp (-dy * 1.5));
         return;
     }
@@ -423,15 +471,10 @@ void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
         if (dx != 0.0f)
             timeline.scrollBy (-dx * (timeline.viewEnd - timeline.viewStart) * 0.5);
         if (dy != 0.0f)
-            scrollPitch (dy * (float) (highPitch - lowPitch) * 0.5f);
+            scrollPitch (dy * (float) rows.size() * 0.5f);
         return;
     }
-    if (e.x < keyboardWidth)
-    {
-        // wheel over the keys scrolls the pitches
-        scrollPitch (dy > 0 ? 2.0f : -2.0f);
-        return;
-    }
+    // Shift + wheel scrolls sideways
     const float d = dx != 0.0f ? dx : dy;
     timeline.scrollBy (-d * (timeline.viewEnd - timeline.viewStart) * 0.5);
 }
