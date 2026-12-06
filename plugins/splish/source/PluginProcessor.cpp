@@ -827,10 +827,10 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             lastScanU = target;
             if (target != from)
             {
-                const double lo = juce::jmin (from, target), hi = juce::jmax (from, target);
-                auto it = std::lower_bound (notes.begin(), notes.end(), lo,
+                const double scanLo = juce::jmin (from, target), scanHi = juce::jmax (from, target);
+                auto it = std::lower_bound (notes.begin(), notes.end(), scanLo,
                                             [] (const NoteEvent& e, double v) { return e.start < v; });
-                for (; it != notes.end() && it->start <= hi && emitted < kMaxEventsPerBlock; ++it, ++emitted)
+                for (; it != notes.end() && it->start <= scanHi && emitted < kMaxEventsPerBlock; ++it, ++emitted)
                 {
                     if (it->start == from) continue;   // already played when we got here
                     const double f = (it->start - from) / (target - from);
