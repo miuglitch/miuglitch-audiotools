@@ -36,6 +36,51 @@ public:
 };
 
 //==============================================================================
+// Small enable light that sits inside a tab button: click to switch the
+// whole tab's behaviour on or off.
+class TabLight : public juce::Component,
+                 public juce::SettableTooltipClient
+{
+public:
+    std::function<void (bool)> onToggle;
+    juce::Colour colour { SplishTheme::orange };
+
+    void setOn (bool b) { if (b != on) { on = b; repaint(); } }
+    bool isOn() const { return on; }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace SplishTheme;
+        auto r = getLocalBounds().toFloat().withSizeKeepingCentre (8.0f, 8.0f);
+        const bool selected = getParentComponent() != nullptr
+                              && dynamic_cast<juce::Button*> (getParentComponent()) != nullptr
+                              && static_cast<juce::Button*> (getParentComponent())->getToggleState();
+        g.setColour (shadow.withAlpha (0.6f));
+        g.fillEllipse (r.expanded (1.5f));
+        if (on)
+        {
+            g.setColour (selected ? juce::Colours::white : colour);
+            g.fillEllipse (r);
+        }
+        else
+        {
+            g.setColour (selected ? juce::Colours::black.withAlpha (0.5f) : textDim.withAlpha (0.5f));
+            g.drawEllipse (r.reduced (0.5f), 1.2f);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        on = ! on;
+        repaint();
+        if (onToggle) onToggle (on);
+    }
+
+private:
+    bool on = true;
+};
+
+//==============================================================================
 // Orange-framed sketch of the current arp pattern: tones bottom to top, steps
 // left to right, the way the pattern walks through them. Not interactive.
 #include "seq/splish/splish.h"

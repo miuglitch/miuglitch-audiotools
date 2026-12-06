@@ -113,8 +113,15 @@ struct SplishParams
     int octaveSteps = 1;        // 1..4
     ArpType arpType = ArpType::Up;
 
-    // Experimental: chord / arp type changes over time (override the above where set)
+    // Experimental: chord / arp type over time. While a lane is on it decides
+    // per step: an empty step plays no chord (single notes) / no arp.
     StepLane chordLane, arpLane;
+    bool chordLaneOn = false, arpLaneOn = false;
+
+    // Tab enable lights: a curve tab that is off uses its default curve and
+    // drops the controls on its tab (Distribution: scatter + shuffle, Note
+    // Length: legato extend, Scatter: all pitch scatter, Velocity: scatter).
+    std::array<bool, NumCurves> curveOn { true, true, true, true, true, true, true };
 
     std::uint32_t seed = 1;
 

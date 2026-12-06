@@ -428,7 +428,8 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
     Pattern out;
     out.clip = clip;
 
-    if (p.curves[ModWheel] != SplishParams::defaultCurves()[ModWheel])
+    const auto on = [&] (CurveId id) { return p.curveOn[(size_t) id]; };
+    if (on (ModWheel) && p.curves[ModWheel] != SplishParams::defaultCurves()[ModWheel])
     {
         const auto mw = p.curves[ModWheel].smoothed();
         out.modWheel.resize ((size_t) Pattern::kModWheelSteps);
@@ -445,7 +446,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
 
     std::array<Curve, NumCurves> curves;
     for (size_t c = 0; c < curves.size(); ++c)
-        curves[c] = p.curves[c].smoothed();
+        curves[c] = p.curveOn[c] ? p.curves[c].smoothed() : SplishParams::defaultCurves()[c];
     const bool useScale = p.scaleEnabled;
     const int root = std::clamp (p.rootNote, 0, 127);
     const std::uint16_t mask = useScale ? scaleMask (p.scaleIndex) : (std::uint16_t) 0;
@@ -470,10 +471,11 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         tones = makeTones (p.chordIndex);
     if (p.arpEnabled)
         arpIdx = arpIndices (p.arpType, (int) tones.size(), n, p.seed);
-    // chord / arp lanes: tones and arp sequences per (chord, type), built on demand.
-    // The arp lane only plays with the arp on.
-    const bool lanes = (p.arpEnabled && (! p.chordLane.steps.empty() || ! p.arpLane.steps.empty()))
-                    || (chordsOnly && ! p.chordLane.steps.empty());
+    // chord / arp lanes (while on): per step chord and arp type, empty = none.
+    // Tones and arp sequences per (chord, type) are built on demand.
+    const bool chordLane = p.chordLaneOn && (p.arpEnabled || chordsOnly);
+    const bool arpLane = p.arpLaneOn && p.arpEnabled;
+    const bool lanes = chordLane || arpLane;
     std::map<int, std::vector<int>> laneTones;
     std::map<std::pair<int, int>, std::vector<int>> laneIdx;
     auto toneOffset = [&] (int base, int tone)
@@ -482,7 +484,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
     };
 
     auto t = onsets (curves[Distribution], n, spanFraction);
-    if (const double sc = std::clamp (p.distributionScatter, 0.0, 1.0); sc > 0.0)
+    if (const double sc = on (Distribution) ? std::clamp (p.distributionScatter, 0.0, 1.0) : 0.0; sc > 0.0)
     {
         // each note moves at most halfway to its neighbour on that side, so
         // the order (and the gaps the note lengths are measured on) holds
@@ -495,7 +497,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             t[(size_t) i] = base[(size_t) i] + u * sc * room * 0.5;
         }
     }
-    if (const double sw = std::clamp (p.shuffle, 0.0, 1.0); sw > 0.0 && clip.beats)
+    if (const double sw = on (Distribution) ? std::clamp (p.shuffle, 0.0, 1.0) : 0.0; sw > 0.0 && clip.beats)
     {
         // swing: within each pair of `division` notes, the off-beat moves from
         // halfway toward 2/3 (triplet). The warp is monotonic, so order holds.
@@ -517,7 +519,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
     // streams pick the random numbers, so every chord tone can roll its own.
     auto scatter = [&] (int pitch, double x, std::uint64_t index, Stream chanceStream, Stream valueStream)
     {
-        if (p.scatterChance <= 0.0 || rand01 (p.seed, index, chanceStream) >= p.scatterChance)
+        if (! on (Scatter) || p.scatterChance <= 0.0 || rand01 (p.seed, index, chanceStream) >= p.scatterChance)
             return pitch;
         const int range = (int) std::lround (std::clamp (p.scatterAmount, 0, 48) * curves[Scatter].eval (x));
         if (range <= 0)
@@ -544,7 +546,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         // length
         const double pct = curveValue (NoteLength, curves[NoteLength].eval (x)) / 100.0;
         double dur = clip.minNoteLength + (gap - clip.minNoteLength) * pct
-                   + gap * std::clamp (p.legatoExtend, 0.0, 1.0);
+                   + gap * (on (NoteLength) ? std::clamp (p.legatoExtend, 0.0, 1.0) : 0.0);
         dur = std::max (dur, clip.minNoteLength);
 
         // pitch
@@ -554,9 +556,24 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
 
         // which way this note is played: a chord (all tones) or one tone
         ArpType type = p.arpType;
-        if (lanes && p.arpEnabled)
-            if (const int a = p.arpLane.at (x); a >= 0 && a < (int) ArpType::NumTypes) type = (ArpType) a;
-        const bool asChord = chordsOnly || (p.arpEnabled && type == ArpType::Chord);
+        bool hasChord = p.arpEnabled || chordsOnly;
+        bool hasArp = p.arpEnabled;
+        int laneChord = p.chordIndex;
+        if (chordLane)
+        {
+            const int c = p.chordLane.at (x);
+            hasChord = c >= 0;                  // empty step: single notes
+            if (hasChord) laneChord = std::clamp (c, 0, numChords() - 1);
+        }
+        if (arpLane)
+        {
+            const int a = p.arpLane.at (x);
+            hasArp = a >= 0 && a < (int) ArpType::NumTypes;   // empty step: no arp
+            if (hasArp) type = (ArpType) a;
+        }
+        if (! hasChord) hasArp = false;         // nothing to arpeggiate
+        const bool asChord = hasChord && (! hasArp || type == ArpType::Chord);
+        const bool single = ! hasChord;
 
         // scatter: before the arp offset for single notes (and for locked
         // chords, which then move as one, by scale steps with the scale on);
@@ -565,7 +582,7 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             pitch = scatter (pitch, x, (std::uint64_t) i, ScatterChance, ScatterValue);
 
         int velocity = std::clamp ((int) std::lround (curveValue (Velocity, curves[Velocity].eval (x))), 1, 127);
-        if (p.velocityChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, VelocityChance) < p.velocityChance)
+        if (on (Velocity) && p.velocityChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, VelocityChance) < p.velocityChance)
         {
             const int range = std::clamp (p.velocityAmount, 0, 126);
             if (range > 0)
@@ -577,12 +594,12 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         // arp offset (100%), rounded to whole scale steps / semitones
         const double amount = std::clamp (curves[ArpAmount].eval (x), 0.0, 1.0);
         auto blended = [&] (int tone) { return toneOffset (pitch, (int) std::lround (tone * amount)); };
-        const std::vector<int>* noteTones = &tones;
+        static const std::vector<int> noTones;
+        const std::vector<int>* noteTones = single ? &noTones : &tones;
         int toneIndex = arpIdx.empty() ? 0 : arpIdx[(size_t) i];
-        if (lanes)
+        if (lanes && ! single)
         {
-            const int c = p.chordLane.at (x);
-            const int chordIndex = c >= 0 ? std::clamp (c, 0, numChords() - 1) : p.chordIndex;
+            const int chordIndex = laneChord;
             auto& tv = laneTones[chordIndex];
             if (tv.empty()) tv = makeTones (chordIndex);
             noteTones = &tv;

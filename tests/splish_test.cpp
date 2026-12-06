@@ -373,8 +373,22 @@ static void testChords()
 
     p.chordLane.paint (0.5, 1.0, 4);        // the Chords lane works without the arp too
     pat = gen (p);
-    CHECK (pat.notes.size() == 4 * 3 + 4 * 2);
+    CHECK (pat.notes.size() == 8 * 3);      // ...but only while its tab is on
+    p.chordLaneOn = true;
+    pat = gen (p);
+    CHECK (pat.notes.size() == 4 * 1 + 4 * 2);   // empty first half: single notes
     p.chordLane = {};
+    p.chordLaneOn = false;
+
+    // arp lane: empty steps play the plain chord, set steps arpeggiate
+    {
+        SplishParams q = p;
+        q.arpEnabled = true;
+        q.arpType = ArpType::Up;
+        q.arpLaneOn = true;
+        q.arpLane.paint (0.5, 1.0, (int) ArpType::Up);
+        CHECK (gen (q).notes.size() == 4 * 3 + 4);
+    }
 
     // scatter after the chord: tones move one by one
     p.scatterChance = 1.0;
@@ -397,6 +411,12 @@ static void testChords()
         CHECK (pat.notes[i + 1].pitch - pat.notes[i].pitch == 4);
         CHECK (pat.notes[i + 2].pitch - pat.notes[i].pitch == 7);
     }
+
+    // Scatter tab off: no scatter at all
+    p.curveOn[Scatter] = false;
+    pat = gen (p);
+    CHECK (pat.notes[0].pitch == 60 && pat.notes[1].pitch == 64 && pat.notes[2].pitch == 67);
+    p.curveOn[Scatter] = true;
 
     // with the arp on, Chord is just the chord the arp plays
     p.arpEnabled = true;
@@ -447,10 +467,11 @@ static void testLanes()
     p.chordIndex = 6;                       // 1-3-5
     p.arpType = ArpType::Chord;
     p.chordLane.paint (0.5, 1.0, 4);        // second half: 1-5
+    p.chordLaneOn = true;
     const auto pat = gen (p);
     int first = 0, second = 0;
     for (const auto& n : pat.notes) (n.start < 8.0 ? first : second)++;
-    CHECK (first == 4 * 3 && second == 4 * 2);
+    CHECK (first == 4 * 1 && second == 4 * 2);
 }
 
 static void testCurve()

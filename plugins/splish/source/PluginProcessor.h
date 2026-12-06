@@ -96,6 +96,10 @@ public:
     // Experimental chord / arp lanes, and which chords / arp types their editors show
     Splish::StepLane getLane (bool arp) const;
     void setLane (bool arp, const Splish::StepLane&);
+    // Tab enable lights: curve ids, then the Chords and Arp lanes
+    static constexpr int kChordTab = Splish::NumCurves, kArpTab = Splish::NumCurves + 1, kNumTabs = Splish::NumCurves + 2;
+    bool getTabOn (int tab) const;
+    void setTabOn (int tab, bool on);
     std::vector<int> getPalette (bool arp) const;
     void setPalette (bool arp, const std::vector<int>&);
 
@@ -173,6 +177,8 @@ private:
     mutable juce::CriticalSection curveLock;
     std::array<Splish::Curve, Splish::NumCurves> curves = Splish::SplishParams::defaultCurves();
     Splish::StepLane chordLane, arpLane;   // under curveLock
+    static std::array<bool, kNumTabs> defaultTabsOn() { std::array<bool, kNumTabs> a {}; a.fill (true); a[kChordTab] = a[kArpTab] = false; return a; }
+    std::array<bool, kNumTabs> tabOn = defaultTabsOn();   // under curveLock
 
     // Retrigger Pitch voices: each playing note becomes a train of hits on the root key
     struct RetrigVoice { double periodSamples = 0.0, next = 0.0; std::int64_t end = 0; int velocity = 100; };

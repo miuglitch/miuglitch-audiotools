@@ -185,7 +185,9 @@ namespace SplishTheme
         {
             g.setFont (font (juce::jmin (14.0f, b.getHeight() * 0.55f), true));
             g.setColour (b.getToggleState() ? (b.getProperties().contains ("darkText") ? juce::Colours::black : black) : text);
-            g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (2).reduced (2), juce::Justification::centred, 1);
+            // tabs with an enable light keep their text clear of it
+            const int lightPad = (int) b.getProperties().getWithDefault ("lightPad", 0);
+            g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (2).reduced (2).withTrimmedLeft (lightPad), juce::Justification::centred, 1, 0.85f);
         }
 
         void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override

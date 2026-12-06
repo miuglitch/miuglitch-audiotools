@@ -81,6 +81,9 @@ private:
     juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {}, *chordBtn {}, *lockChordsBtn {};
     juce::TextButton *scUp {}, *scDown {}, *scBi {};
     DiceButton dice, laneDice;
+    std::array<TabLight, Splish::NumCurves + 2> tabLights;   // curve tabs, then Chords / Arp
+    void refreshTabLights();
+    static constexpr int kLaneTab0 = SplishAudioProcessor::kChordTab;
     ArpPreview arpPreview;
     // key follow
     juce::TextButton *kfOff {}, *kfDia {}, *kfChr {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};

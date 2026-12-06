@@ -223,6 +223,9 @@ SplishParams SplishAudioProcessor::snapshotParams() const
         p.curves = curves;
         p.chordLane = chordLane;
         p.arpLane = arpLane;
+        for (int i = 0; i < NumCurves; ++i) p.curveOn[(size_t) i] = tabOn[(size_t) i];
+        p.chordLaneOn = tabOn[(size_t) kChordTab];
+        p.arpLaneOn = tabOn[(size_t) kArpTab];
     }
     return p;
 }
@@ -262,6 +265,23 @@ void SplishAudioProcessor::setLane (bool arp, const StepLane& l)
         auto& lane = arp ? arpLane : chordLane;
         if (lane == l) return;
         lane = l;
+    }
+    markDirty();
+}
+
+bool SplishAudioProcessor::getTabOn (int tab) const
+{
+    const juce::ScopedLock sl (curveLock);
+    return tab >= 0 && tab < kNumTabs && tabOn[(size_t) tab];
+}
+
+void SplishAudioProcessor::setTabOn (int tab, bool on)
+{
+    if (tab < 0 || tab >= kNumTabs) return;
+    {
+        const juce::ScopedLock sl (curveLock);
+        if (tabOn[(size_t) tab] == on) return;
+        tabOn[(size_t) tab] = on;
     }
     markDirty();
 }
@@ -721,6 +741,8 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         {
             if (steps == 0) return p;
             p = diatonic ? Splish::scaleStep (p, steps, root, mask) : p + steps;
+            if (scaleOn)
+                p = Splish::snapToScale (p, root, mask);   // the key is absolute: chromatic follow stays in it
             return Splish::foldIntoRange (p, lo, hi);
         };
 
@@ -842,6 +864,9 @@ void SplishAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
         };
         state.setProperty ("chordLane", laneText (chordLane), nullptr);
         state.setProperty ("arpLane", laneText (arpLane), nullptr);
+        juce::String bits;
+        for (bool b : tabOn) bits << (b ? "1" : "0");
+        state.setProperty ("tabsOn", bits, nullptr);
     }
     state.appendChild (cs, nullptr);
     state.setProperty (kVersionProp, kStateVersion, nullptr);
@@ -892,6 +917,14 @@ void SplishAudioProcessor::setStateInformation (const void* data, int size)
         const juce::ScopedLock sl (curveLock);
         chordLane = parseLane (state.getProperty ("chordLane").toString());
         arpLane = parseLane (state.getProperty ("arpLane").toString());
+        // tab lights; older states: curves on, a lane on when it holds steps
+        tabOn = defaultTabsOn();
+        tabOn[(size_t) kChordTab] = ! chordLane.steps.empty();
+        tabOn[(size_t) kArpTab] = ! arpLane.steps.empty();
+        const auto bits = state.getProperty ("tabsOn").toString();
+        for (int i = 0; i < juce::jmin (kNumTabs, bits.length()); ++i)
+            tabOn[(size_t) i] = bits[i] == '1';
+        state.removeProperty ("tabsOn", nullptr);
     }
     state.removeChild (cs, nullptr);
     apvts.replaceState (state);

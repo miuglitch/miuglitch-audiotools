@@ -63,8 +63,16 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   Retrigger Pitch, each chord note keeps its own rate and the hits interleave.
 - **Chords / Arp tabs** (experimental; the Chords lane needs CHORD on, the
   Arp lane ARP on): stepped lanes that change the chord or arp pattern over
-  time. The dice next to the picker fills every grid step with a random
-  highlighted entry. The CHORDS... / ARP PATTERNS...
+  time. While a lane's tab light is on it decides every step: an empty
+  Chords step plays single notes, an empty Arp step plays no arp. Painting a
+  lane switches it on. The dice fills the grid steps with random highlighted
+  entries and leaves about one in four empty.
+- **Tab lights**: every curve / lane tab has a small light next to its name.
+  Off bypasses the whole tab: the curve falls back to its default, and the
+  controls on that tab stop acting (Distribution: scatter and shuffle; Note
+  Length: legato extend; Scatter: all pitch scatter; Velocity: velocity scatter).
+- **Key**: with Scale on the key is absolute; chromatic MIDI-in follow is
+  snapped back into the key. The CHORDS... / ARP PATTERNS...
   button picks which ones the lane shows (click to highlight, again to
   remove); programmed steps keep their chord even if it is removed from the
   list. Grid X and Snap apply. Right-click / Alt-drag clears a range.

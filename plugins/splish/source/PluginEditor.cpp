@@ -485,11 +485,31 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     {
         laneTabs[(size_t) k]->setClickingTogglesState (false);
         laneTabs[(size_t) k]->onClick = [this, k] { selectLane (k); };
-        laneTabs[(size_t) k]->setTooltip (k == 0 ? "Experimental: chord changes over time (with ARP on)"
-                                                 : "Experimental: arp pattern changes over time (with ARP on)");
+        laneTabs[(size_t) k]->setTooltip (k == 0 ? "Experimental: chord changes over time (with CHORD on). Empty steps play single notes"
+                                                 : "Experimental: arp pattern changes over time (with ARP on). Empty steps play no arp");
     }
+    // enable lights inside every tab: off bypasses the whole tab
+    for (int t = 0; t < NumCurves + 2; ++t)
+    {
+        auto* tab = t < NumCurves ? tabs[(size_t) t] : laneTabs[(size_t) (t - NumCurves)];
+        auto& light = tabLights[(size_t) t];
+        tab->addAndMakeVisible (light);
+        tab->getProperties().set ("lightPad", 12);
+        light.setTooltip ("Turn this tab on or off. Off bypasses everything on it");
+        light.onToggle = [this, t] (bool on) { proc.setTabOn (t, on); };
+    }
+    refreshTabLights();
     addChildComponent (laneEditor);
-    laneEditor.onChange = [this] (const StepLane& l) { proc.setLane (activeLane == 1, l); };
+    laneEditor.onChange = [this] (const StepLane& l)
+    {
+        proc.setLane (activeLane == 1, l);
+        // programming a lane switches it on
+        if (! l.steps.empty() && ! proc.getTabOn (kLaneTab0 + activeLane))
+        {
+            proc.setTabOn (kLaneTab0 + activeLane, true);
+            refreshTabLights();
+        }
+    };
     laneEditor.onHistoryChanged = [this] { updateHistoryButtons(); };
     addChildComponent (laneBrowser);
     laneBrowser.makeItems = [this] { return activeLane == 1 ? arpBrowser.makeItems() : chordBrowser.makeItems(); };
@@ -518,7 +538,7 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
 
     // ---- lane dice (chords / arp tabs)
     addChildComponent (laneDice);
-    laneDice.setTooltip ("Fill every grid step with a random pick from the highlighted ones");
+    laneDice.setTooltip ("Fill the grid steps with random picks from the highlighted ones (some stay empty)");
     laneDice.onClick = [this] { laneEditor.randomise(); };
 
     // ---- distribution scatter (distribution tab)
@@ -738,6 +758,16 @@ void SplishAudioProcessorEditor::selectLane (int lane)
     laneEditor.setVisible (true);
     updateHistoryButtons();
     updateVisibility();
+}
+
+void SplishAudioProcessorEditor::refreshTabLights()
+{
+    for (int t = 0; t < NumCurves + 2; ++t)
+    {
+        tabLights[(size_t) t].setOn (proc.getTabOn (t));
+        tabLights[(size_t) t].colour = t < NumCurves ? curveColour (t) : (t == NumCurves ? blue : pink);
+        tabLights[(size_t) t].repaint();
+    }
 }
 
 int SplishAudioProcessorEditor::snapTab() const
@@ -976,6 +1006,7 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     std::array<Curve, NumCurves> all;
     for (int i = 0; i < NumCurves; ++i) all[(size_t) i] = proc.getCurve ((CurveId) i);
     curveEditor.setCurves (all);
+    refreshTabLights();
     updateNodeFields();
 
     // the note count shown depends on length / triplets / dotted
@@ -1368,6 +1399,11 @@ void SplishAudioProcessorEditor::resized()
             tabs[(size_t) i]->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
         for (auto* b : laneTabs)
             b->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
+        for (int t = 0; t < NumCurves + 2; ++t)
+        {
+            auto* tab = t < NumCurves ? tabs[(size_t) t] : laneTabs[(size_t) (t - NumCurves)];
+            tabLights[(size_t) t].setBounds (2, 0, 14, tab->getHeight());
+        }
 
         c.removeFromTop (6);
         auto fieldRow = c.removeFromBottom (40);

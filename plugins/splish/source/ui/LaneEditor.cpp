@@ -280,12 +280,13 @@ void LaneEditor::randomise()
     lane = {};
     juce::Random r;
     for (int c = 0; c < gridX; ++c)
-        lane.paint ((double) c / gridX, (double) (c + 1) / gridX, rows[(size_t) r.nextInt ((int) rows.size())]);
+        if (r.nextFloat() >= 0.25f)   // about one step in four stays empty
+            lane.paint ((double) c / gridX, (double) (c + 1) / gridX, rows[(size_t) r.nextInt ((int) rows.size())]);
     repaint();
     if (onChange) onChange (lane);
 }
 
 juce::String LaneEditor::getTooltip()
 {
-    return "Experimental. Click or drag in a row to set it over time (Chords need CHORD on, Arp needs ARP on). Right-click or Alt-drag clears back to the main setting";
+    return "Experimental. Click or drag in a row to set it over time (Chords need CHORD on, Arp needs ARP on). Empty steps play single notes / no arp. Right-click or Alt-drag clears back to the main setting";
 }
