@@ -31,6 +31,7 @@ public:
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
     void clear();
+    void randomise();   // one random highlighted row per grid step
 
     std::function<void (const Splish::StepLane&)> onChange;
     std::function<void()> onHistoryChanged;

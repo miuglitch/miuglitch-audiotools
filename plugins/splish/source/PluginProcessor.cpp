@@ -108,6 +108,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
                                                               juce::AudioParameterFloatAttributes().withLabel ("%")));
 
     toggle (SplishID::ArpOn, "Arp On", d.arpEnabled);
+    toggle (SplishID::ChordsOn, "Chord On", d.chordsEnabled);
+    toggle (SplishID::LockChords, "Lock Chords", d.lockChords);
     choice (SplishID::Chord, "Chord", chords, d.chordIndex);
     integer (SplishID::Octaves, "Octave Steps", 1, 4, d.octaveSteps);
     choice (SplishID::ArpType, "Arp Type", arps, (int) d.arpType);
@@ -162,7 +164,7 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
             get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity),
             get (SplishID::DistScatter), get (SplishID::RetrigOn), get (SplishID::RetrigPulse), get (SplishID::RetrigMaxHz),
-            get (SplishID::Shuffle), get (SplishID::ShuffleDiv) };
+            get (SplishID::Shuffle), get (SplishID::ShuffleDiv), get (SplishID::ChordsOn), get (SplishID::LockChords) };
     retrigVoices.reserve (512);
     hits.reserve (1100);
 
@@ -201,6 +203,8 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.scatterAmount   = (int) raw.scatterAmount->load();
     p.scatterChance   = raw.scatterChance->load() / 100.0;
     p.arpEnabled      = raw.arpOn->load() > 0.5f;
+    p.chordsEnabled   = raw.chordsOn->load() > 0.5f;
+    p.lockChords      = raw.lockChords->load() > 0.5f;
     p.chordIndex      = (int) raw.chord->load();
     p.octaveSteps     = (int) raw.octaves->load();
     p.arpType         = (ArpType) (int) raw.arpType->load();
@@ -735,6 +739,8 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         double offsetU = 0.0;
         int emitted = 0;
         constexpr int kMaxEventsPerBlock = 4096;
+        std::int64_t stackAt = -1;   // Retrigger Pitch: chord tones that start together
+        int stackIndex = 0;
 
         for (int wraps = 0; remaining > 1e-12 && wraps < 64; ++wraps)
         {
@@ -758,7 +764,14 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                     {
                         RetrigVoice v;
                         v.periodSamples = sampleRate / hz;
-                        v.next = (double) (sampleClock + off);
+                        // tones of a chord each keep their own rate; their first hits are
+                        // spread over the cycle (golden ratio) so they take turns like an
+                        // arp instead of all landing on the same sample
+                        const std::int64_t startAt = sampleClock + off;
+                        stackIndex = startAt == stackAt ? stackIndex + 1 : 0;
+                        stackAt = startAt;
+                        const double phase = std::fmod (stackIndex * 0.6180339887, 1.0);
+                        v.next = (double) startAt + phase * v.periodSamples;
                         v.end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (it->length * samplesPerUnit));
                         v.velocity = vel;
                         retrigVoices.push_back (v);

@@ -273,7 +273,19 @@ void LaneEditor::clear()
     if (onChange) onChange (lane);
 }
 
+void LaneEditor::randomise()
+{
+    if (rows.empty()) return;
+    pushUndo();
+    lane = {};
+    juce::Random r;
+    for (int c = 0; c < gridX; ++c)
+        lane.paint ((double) c / gridX, (double) (c + 1) / gridX, rows[(size_t) r.nextInt ((int) rows.size())]);
+    repaint();
+    if (onChange) onChange (lane);
+}
+
 juce::String LaneEditor::getTooltip()
 {
-    return "Experimental. Click or drag in a row to set it over time (needs ARP on). Right-click or Alt-drag clears back to the main setting";
+    return "Experimental. Click or drag in a row to set it over time (Chords need CHORD on, Arp needs ARP on). Right-click or Alt-drag clears back to the main setting";
 }

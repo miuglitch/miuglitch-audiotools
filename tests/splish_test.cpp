@@ -361,6 +361,50 @@ static void testDistributionScatter()
     CHECK (moved);
 }
 
+static void testChords()
+{
+    SplishParams p;
+    p.noteCount = 8;
+    p.chordsEnabled = true;                 // Chord on, Arp off: plain chords
+    p.chordIndex = 6;                       // 1-3-5
+    auto pat = gen (p);
+    CHECK (pat.notes.size() == 8 * 3);
+    CHECK (pat.notes[0].pitch == 60 && pat.notes[1].pitch == 64 && pat.notes[2].pitch == 67);
+
+    p.chordLane.paint (0.5, 1.0, 4);        // the Chords lane works without the arp too
+    pat = gen (p);
+    CHECK (pat.notes.size() == 4 * 3 + 4 * 2);
+    p.chordLane = {};
+
+    // scatter after the chord: tones move one by one
+    p.scatterChance = 1.0;
+    p.scatterAmount = 5;
+    p.scatterDir = ScatterDir::Up;
+    pat = gen (p);
+    bool shapeChanged = false;
+    for (size_t i = 0; i + 2 < pat.notes.size(); i += 3)
+        if (pat.notes[i + 1].pitch - pat.notes[i].pitch != 4 || pat.notes[i + 2].pitch - pat.notes[i].pitch != 7)
+            shapeChanged = true;
+    CHECK (shapeChanged);
+
+    // Lock chords: the whole chord moves, so the shape holds (no scale: semitones)
+    p.lockChords = true;
+    pat = gen (p);
+    CHECK (pat.notes.size() == 8 * 3);
+    for (size_t i = 0; i + 2 < pat.notes.size(); i += 3)
+    {
+        CHECK (pat.notes[i].pitch > 60);
+        CHECK (pat.notes[i + 1].pitch - pat.notes[i].pitch == 4);
+        CHECK (pat.notes[i + 2].pitch - pat.notes[i].pitch == 7);
+    }
+
+    // with the arp on, Chord is just the chord the arp plays
+    p.arpEnabled = true;
+    p.arpType = ArpType::Up;
+    p.scatterChance = 0.0;
+    CHECK (gen (p).notes.size() == 8);
+}
+
 static void testShuffleAndScatterMoves()
 {
     SplishParams p;
@@ -482,6 +526,7 @@ int main()
     testDistributionScatter();
     testLanes();
     testShuffleAndScatterMoves();
+    testChords();
     testDeterminism();
     std::printf (failures == 0 ? "splish_test: all passed\n" : "splish_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

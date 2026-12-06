@@ -173,7 +173,7 @@ namespace
         return (double) (z >> 11) * (1.0 / 9007199254740992.0);
     }
 
-    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue, ArpShuffle, DistScatter };
+    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue, ArpShuffle, DistScatter, ToneScatterChance, ToneScatterValue };
 
     // Random offset of 1..range in the given direction (never 0).
     int scatterOffset (ScatterDir dir, int range, double r)
@@ -464,13 +464,16 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
     };
     std::vector<int> tones;
     std::vector<int> arpIdx;
-    if (p.arpEnabled)
-    {
+    // Chord on, Arp off: plain chords (the arp's Chord type, without the arp)
+    const bool chordsOnly = p.chordsEnabled && ! p.arpEnabled;
+    if (p.arpEnabled || chordsOnly)
         tones = makeTones (p.chordIndex);
+    if (p.arpEnabled)
         arpIdx = arpIndices (p.arpType, (int) tones.size(), n, p.seed);
-    }
-    // chord / arp lanes: tones and arp sequences per (chord, type), built on demand
-    const bool lanes = p.arpEnabled && (! p.chordLane.steps.empty() || ! p.arpLane.steps.empty());
+    // chord / arp lanes: tones and arp sequences per (chord, type), built on demand.
+    // The arp lane only plays with the arp on.
+    const bool lanes = (p.arpEnabled && (! p.chordLane.steps.empty() || ! p.arpLane.steps.empty()))
+                    || (chordsOnly && ! p.chordLane.steps.empty());
     std::map<int, std::vector<int>> laneTones;
     std::map<std::pair<int, int>, std::vector<int>> laneIdx;
     auto toneOffset = [&] (int base, int tone)
@@ -508,7 +511,28 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             v = (base + ph * period) / span;
         }
     }
-    out.notes.reserve ((size_t) n * (p.arpEnabled && p.arpType == ArpType::Chord ? tones.size() : 1));
+    out.notes.reserve ((size_t) n * ((p.arpEnabled && p.arpType == ArpType::Chord) || chordsOnly ? tones.size() : 1));
+
+    // scatter (in semitones, then back into the scale). `index` and the
+    // streams pick the random numbers, so every chord tone can roll its own.
+    auto scatter = [&] (int pitch, double x, std::uint64_t index, Stream chanceStream, Stream valueStream)
+    {
+        if (p.scatterChance <= 0.0 || rand01 (p.seed, index, chanceStream) >= p.scatterChance)
+            return pitch;
+        const int range = (int) std::lround (std::clamp (p.scatterAmount, 0, 48) * curves[Scatter].eval (x));
+        if (range <= 0)
+            return pitch;
+        const int offset = scatterOffset (p.scatterDir, range, rand01 (p.seed, index, valueStream));
+        const int before = pitch;
+        pitch += offset;
+        if (useScale)
+        {
+            pitch = snapToScale (pitch, root, mask);
+            if (pitch == before)   // snapped back home: take the next scale note that way
+                pitch = scaleStep (before, offset > 0 ? 1 : -1, root, mask);
+        }
+        return pitch;
+    };
 
     for (int i = 0; i < n; ++i)
     {
@@ -528,23 +552,17 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         if (useScale)
             pitch = snapToScale (pitch, root, mask);
 
-        // scatter (in semitones, then back into the scale)
-        if (p.scatterChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, ScatterChance) < p.scatterChance)
-        {
-            const int range = (int) std::lround (std::clamp (p.scatterAmount, 0, 48) * curves[Scatter].eval (x));
-            if (range > 0)
-            {
-                const int offset = scatterOffset (p.scatterDir, range, rand01 (p.seed, (std::uint64_t) i, ScatterValue));
-                const int before = pitch;
-                pitch += offset;
-                if (useScale)
-                {
-                    pitch = snapToScale (pitch, root, mask);
-                    if (pitch == before)   // snapped back home: take the next scale note that way
-                        pitch = scaleStep (before, offset > 0 ? 1 : -1, root, mask);
-                }
-            }
-        }
+        // which way this note is played: a chord (all tones) or one tone
+        ArpType type = p.arpType;
+        if (lanes && p.arpEnabled)
+            if (const int a = p.arpLane.at (x); a >= 0 && a < (int) ArpType::NumTypes) type = (ArpType) a;
+        const bool asChord = chordsOnly || (p.arpEnabled && type == ArpType::Chord);
+
+        // scatter: before the arp offset for single notes (and for locked
+        // chords, which then move as one, by scale steps with the scale on);
+        // chord tones are scattered one by one below
+        if (! asChord || p.lockChords)
+            pitch = scatter (pitch, x, (std::uint64_t) i, ScatterChance, ScatterValue);
 
         int velocity = std::clamp ((int) std::lround (curveValue (Velocity, curves[Velocity].eval (x))), 1, 127);
         if (p.velocityChance > 0.0 && rand01 (p.seed, (std::uint64_t) i, VelocityChance) < p.velocityChance)
@@ -560,25 +578,28 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         const double amount = std::clamp (curves[ArpAmount].eval (x), 0.0, 1.0);
         auto blended = [&] (int tone) { return toneOffset (pitch, (int) std::lround (tone * amount)); };
         const std::vector<int>* noteTones = &tones;
-        ArpType type = p.arpType;
         int toneIndex = arpIdx.empty() ? 0 : arpIdx[(size_t) i];
         if (lanes)
         {
-            const int c = p.chordLane.at (x), a = p.arpLane.at (x);
+            const int c = p.chordLane.at (x);
             const int chordIndex = c >= 0 ? std::clamp (c, 0, numChords() - 1) : p.chordIndex;
-            if (a >= 0 && a < (int) ArpType::NumTypes) type = (ArpType) a;
             auto& tv = laneTones[chordIndex];
             if (tv.empty()) tv = makeTones (chordIndex);
             noteTones = &tv;
             auto& seq = laneIdx[{ chordIndex, (int) type }];
-            if (seq.empty() && type != ArpType::Chord) seq = arpIndices (type, (int) tv.size(), n, p.seed);
+            if (seq.empty() && ! asChord) seq = arpIndices (type, (int) tv.size(), n, p.seed);
             toneIndex = seq.empty() ? 0 : seq[(size_t) i];
         }
         const auto& useTones = *noteTones;
-        if (! useTones.empty() && type == ArpType::Chord)
+        if (! useTones.empty() && asChord)
         {
-            for (int tone : useTones)
-                out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (blended (tone), useScale, root, mask), vel });
+            for (size_t k = 0; k < useTones.size(); ++k)
+            {
+                int tp = blended (useTones[k]);
+                if (! p.lockChords)
+                    tp = scatter (tp, x, (std::uint64_t) i * 64 + k, ToneScatterChance, ToneScatterValue);
+                out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (tp, useScale, root, mask), vel });
+            }
             continue;
         }
         if (! useTones.empty())

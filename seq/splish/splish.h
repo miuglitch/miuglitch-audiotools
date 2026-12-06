@@ -100,6 +100,13 @@ struct SplishParams
     double shuffle = 0.0;
     int shuffleDivision = 3;
 
+    // Chords: with Chord on and Arp off every note becomes a chord of the
+    // chord type (and the Chords lane). Arp plays the same chord tones.
+    bool chordsEnabled = false;
+    // Scatter happens after the chord is built, per chord tone. Lock chords
+    // scatters the whole chord instead (by scale steps when the scale is on).
+    bool lockChords = false;
+
     // Arp
     bool arpEnabled = false;
     int chordIndex = 6;         // 1-3-5

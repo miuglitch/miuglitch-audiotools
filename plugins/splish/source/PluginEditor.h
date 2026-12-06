@@ -78,9 +78,9 @@ private:
     ValueField gridX { "Grid X" }, gridY { "Grid Y" }, smooth { "Smooth" };
 
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
-    juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {};
+    juce::TextButton *syncBtn {}, *timeBtn {}, *tripBtn {}, *dotBtn {}, *scaleBtn {}, *arpBtn {}, *chordBtn {}, *lockChordsBtn {};
     juce::TextButton *scUp {}, *scDown {}, *scBi {};
-    DiceButton dice;
+    DiceButton dice, laneDice;
     ArpPreview arpPreview;
     // key follow
     juce::TextButton *kfOff {}, *kfDia {}, *kfChr {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};

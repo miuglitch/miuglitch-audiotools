@@ -171,8 +171,22 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     bindCombo (scaleBox, SplishID::Scale);
 
     // ---- arp
+    chordBtn = &makeToggle ("CHORD", pink);
+    bindToggle (*chordBtn, SplishID::ChordsOn);
     arpBtn = &makeToggle ("ARP", pink);
     bindToggle (*arpBtn, SplishID::ArpOn);
+    // the arp plays the chord: ARP on turns CHORD on, CHORD off turns ARP off
+    auto setParam = [this] (const juce::String& id, bool on)
+    {
+        if (auto* prm = proc.apvts.getParameter (id); prm != nullptr && (prm->getValue() > 0.5f) != on)
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (on ? 1.0f : 0.0f);
+            prm->endChangeGesture();
+        }
+    };
+    arpBtn->onClick = [this, setParam] { if (arpBtn->getToggleState()) setParam (SplishID::ChordsOn, true); };
+    chordBtn->onClick = [this, setParam] { if (! chordBtn->getToggleState()) setParam (SplishID::ArpOn, false); };
     addAndMakeVisible (chordBrowser);
     chordBrowser.title = "Chords";
     chordBrowser.makeItems = [this]
@@ -497,6 +511,16 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     };
     laneBrowser.setTooltip ("Pick which ones the lane offers. Click to highlight, click again to remove. Programmed steps stay");
 
+    // ---- scatter tab: Lock chords
+    lockChordsBtn = &makeToggle ("LOCK CHORDS", purple);
+    bindToggle (*lockChordsBtn, SplishID::LockChords);
+    lockChordsBtn->setTooltip ("Scatter whole chords instead of each chord note on its own (by scale steps with the scale on)");
+
+    // ---- lane dice (chords / arp tabs)
+    addChildComponent (laneDice);
+    laneDice.setTooltip ("Fill every grid step with a random pick from the highlighted ones");
+    laneDice.onClick = [this] { laneEditor.randomise(); };
+
     // ---- distribution scatter (distribution tab)
     addChildComponent (distScatter);
     bindField (distScatter, SplishID::DistScatter);
@@ -610,7 +634,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     timeBtn->setTooltip ("Clip length in milliseconds or seconds");
     scaleBtn->setTooltip ("Snap notes to the scale");
     scaleBox.setTooltip ("Scale");
-    arpBtn->setTooltip ("Arpeggiate each note through a chord");
+    arpBtn->setTooltip ("Arpeggiate each note through the chord (turns CHORD on)");
+    chordBtn->setTooltip ("Play every note as a chord of the chosen type. With ARP on, the arp plays this chord");
     arpPreview.setTooltip ("How the arp pattern walks through the chord");
     kfOff->setTooltip ("Ignore incoming MIDI");
     addAndMakeVisible (hintBar);
@@ -826,6 +851,8 @@ void SplishAudioProcessorEditor::updateVisibility()
             c->setVisible (true);
     }
     laneBrowser.setVisible (laneActive());
+    laneDice.setVisible (laneActive());
+    if (lockChordsBtn != nullptr) lockChordsBtn->setVisible (! laneActive() && curveEditor.getActive() == Scatter);
 }
 
 //==============================================================================
@@ -1294,15 +1321,18 @@ void SplishAudioProcessorEditor::resized()
         scaleBox.setBounds (kr);
 
         auto ar = row();
-        arpBtn->setBounds (ar.removeFromLeft (44));
+        chordBtn->setBounds (ar.removeFromLeft (56));
+        ar.removeFromLeft (4);
+        arpBtn->setBounds (ar.removeFromLeft (42));
         ar.removeFromLeft (6);
-        chordBrowser.setBounds (ar.removeFromLeft (98));
+        chordBrowser.setBounds (ar.removeFromLeft (90));
         ar.removeFromLeft (6);
-        octaves.setBounds (ar.removeFromLeft (46));
+        octaves.setBounds (ar.removeFromLeft (44));
         ar.removeFromLeft (6);
-        arpBrowser.setBounds (ar.removeFromLeft (122));
+        arpBrowser.setBounds (ar.removeFromLeft (108));
         ar.removeFromLeft (6);
         arpPreview.setBounds (ar);
+        arpPreview.setVisible (ar.getWidth() >= 24);
 
         auto mr = row();
         const int bw = (mr.getWidth() - 4 * 4) / 5;
@@ -1330,6 +1360,8 @@ void SplishAudioProcessorEditor::resized()
         tools.removeFromLeft (12);
         smooth.setBounds (tools.withWidth (110));
         laneBrowser.setBounds (tools.withWidth (200).reduced (0, 1));
+        laneDice.setBounds (tools.withTrimmedLeft (206).withWidth (32));
+        lockChordsBtn->setBounds (tools.withTrimmedLeft (122).withWidth (110).reduced (0, 3));
 
         const int tw = tabRow.getWidth() / (NumCurves + 2);
         for (int i = 0; i < NumCurves; ++i)

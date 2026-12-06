@@ -49,6 +49,8 @@ namespace SplishID
     inline const juce::String RetrigOn      = "retrig_on";
     inline const juce::String RetrigPulse   = "retrig_pulse_ms";
     inline const juce::String RetrigMaxHz   = "retrig_max_hz";
+    inline const juce::String ChordsOn      = "chords_on";
+    inline const juce::String LockChords    = "lock_chords";
 }
 
 class SplishAudioProcessor : public juce::AudioProcessor,
@@ -165,6 +167,7 @@ private:
         std::atomic<float>* retrigger; std::atomic<float>* hold; std::atomic<float>* keyVelocity;
         std::atomic<float>* distScatter; std::atomic<float>* retrigOn; std::atomic<float>* retrigPulse;
         std::atomic<float>* retrigMaxHz; std::atomic<float>* shuffle; std::atomic<float>* shuffleDiv;
+        std::atomic<float>* chordsOn; std::atomic<float>* lockChords;
     } raw {};
 
     mutable juce::CriticalSection curveLock;
