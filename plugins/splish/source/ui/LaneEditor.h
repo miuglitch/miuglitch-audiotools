@@ -31,6 +31,8 @@ public:
     void setRows (std::vector<int> ids, std::function<juce::String (int)> nameOf, juce::Colour accent);
     void setGrid (int divisionsX, bool snapOn);
     void setPlayhead (double clipFraction);   // < 0: none
+    // the other lane's steps, shown faintly behind (opacity 0 = hidden)
+    void setOverlay (const Splish::StepLane&, juce::Colour, float opacity);
 
     void undo();
     void redo();
@@ -77,6 +79,9 @@ private:
     juce::Colour accent;
     int gridX = 8;
     double playhead = -1.0;
+    Splish::StepLane overlayLane;
+    juce::Colour overlayColour;
+    float overlayOpacity = 0.15f;
     bool snap = true;
 
     bool painting = false;

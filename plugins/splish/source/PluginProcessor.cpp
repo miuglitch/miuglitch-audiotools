@@ -10,6 +10,7 @@ namespace
     const juce::Identifier kIdAttr ("id");
     const juce::Identifier kNodesAttr ("nodes");
     const juce::Identifier kOverlayProp ("overlayOpacity");
+    const juce::Identifier kLaneOverlayProp ("laneOverlayOpacity");
     const juce::Identifier kGridProp ("grid");
     const juce::Identifier kCurveGridXProp ("curveGridX");
     const juce::Identifier kCurveGridYProp ("curveGridY");
@@ -116,6 +117,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
 
     integer (SplishID::Seed, "Seed", 1, 999999, (int) d.seed);
     toggle (SplishID::SynthOn, "Preview Synth", true);
+    choice (SplishID::SynthVoice, "Preview Synth Sound", synthVoiceNames(), 0);
 
     integer (SplishID::NoteMin, "Lowest Note", 0, 127, d.noteMin);
     integer (SplishID::NoteMax, "Highest Note", 0, 127, d.noteMax);
@@ -165,7 +167,7 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::ScatterChance), get (SplishID::ArpOn), get (SplishID::Chord),
             get (SplishID::Octaves), get (SplishID::ArpType), get (SplishID::Seed),
             get (SplishID::Legato), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
-            get (SplishID::VelocityChance), get (SplishID::SynthOn),
+            get (SplishID::VelocityChance), get (SplishID::SynthOn), get (SplishID::SynthVoice),
             get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
             get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity),
             get (SplishID::DistScatter), get (SplishID::RetrigOn), get (SplishID::RetrigPulse), get (SplishID::RetrigMaxHz),
@@ -333,6 +335,16 @@ float SplishAudioProcessor::getOverlayOpacity() const
 void SplishAudioProcessor::setOverlayOpacity (float v)
 {
     apvts.state.setProperty (kOverlayProp, juce::jlimit (0.0f, 1.0f, v), nullptr);
+}
+
+float SplishAudioProcessor::getLaneOverlayOpacity() const
+{
+    return (float) apvts.state.getProperty (kLaneOverlayProp, 0.15f);
+}
+
+void SplishAudioProcessor::setLaneOverlayOpacity (float v)
+{
+    apvts.state.setProperty (kLaneOverlayProp, juce::jlimit (0.0f, 1.0f, v), nullptr);
 }
 
 juce::File SplishAudioProcessor::splishFolder()
@@ -510,34 +522,86 @@ void SplishAudioProcessor::prepareToPlay (double sr, int)
     inputMidi.ensureSize (2048);
 }
 
+juce::StringArray SplishAudioProcessor::synthVoiceNames()
+{
+    return { "Triangle", "Sine", "Triangle Pluck", "Saw Pluck", "Bass Drum" };
+}
+
 void SplishAudioProcessor::renderSynth (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi)
 {
     const bool enabled = raw.synthOn->load() > 0.5f;
+    const int sound = juce::jlimit (0, 4, (int) raw.synthVoice->load());
     const int n = buffer.getNumSamples();
     const int chans = buffer.getNumChannels();
     if (chans == 0)
         return;
-    // ~2 ms attack, ~40 ms release, one-pole
-    const float attack = 1.0f - std::exp (-1.0f / (0.002f * (float) sampleRate));
-    const float release = 1.0f - std::exp (-1.0f / (0.040f * (float) sampleRate));
+    const float sr = (float) sampleRate;
+    // gate: ~2 ms attack, ~40 ms release (plucks and drum: 1 ms / 25 ms)
+    auto onePole = [sr] (float seconds) { return 1.0f - std::exp (-1.0f / (seconds * sr)); };
+    const float attack = onePole (0.002f), release = onePole (0.040f);
+    const float fastAttack = onePole (0.001f), fastRelease = onePole (0.025f);
     auto* out = buffer.getWritePointer (0);
+
+    // PolyBLEP: rounds off the saw's jump so high notes don't alias
+    auto blep = [] (double t, double dt)
+    {
+        if (t < dt) { t /= dt; return t + t - t * t - 1.0; }
+        if (t > 1.0 - dt) { t = (t - 1.0) / dt; return t * t + t + t + 1.0; }
+        return 0.0;
+    };
 
     auto renderSpan = [&] (int from, int to)
     {
         for (auto& v : voices)
         {
             if (! v.on && v.level < 1e-5f) { v.level = 0.0f; continue; }
-            const float target = v.on ? v.gain : 0.0f;
-            const float k = v.on ? attack : release;
+            const bool percussive = v.type >= 2;
+            const float target = v.on || v.type == 4 ? v.gain : 0.0f;   // the drum rings out
+            const float k = target > v.level ? (percussive ? fastAttack : attack)
+                                             : (percussive ? fastRelease : release);
             for (int i = from; i < to; ++i)
             {
                 v.level += (target - v.level) * k;
                 const double ph = v.phase;
-                const float tri = (float) (4.0 * std::abs (ph - std::floor (ph + 0.5)) - 1.0);
-                out[i] += tri * v.level;
-                v.phase += v.inc;
-                if (v.phase >= 1.0) v.phase -= 1.0;
+                float s = 0.0f;
+                double inc = v.inc;
+                switch (v.type)
+                {
+                    case 0: s = (float) (4.0 * std::abs (ph - std::floor (ph + 0.5)) - 1.0); break;
+                    case 1: s = (float) std::sin (juce::MathConstants<double>::twoPi * ph); break;
+                    case 2:
+                        s = (float) (4.0 * std::abs (ph - std::floor (ph + 0.5)) - 1.0) * v.env;
+                        v.env *= v.envMul;
+                        break;
+                    case 3:
+                    {
+                        const float saw = (float) (2.0 * ph - 1.0 - blep (ph, inc));
+                        // the filter closes with the envelope: bright pluck, soft tail
+                        const float cutoff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi
+                                                              * juce::jlimit (60.0f, 0.45f * sr, 300.0f + 7000.0f * v.env * v.env) / sr);
+                        v.lp += (saw - v.lp) * cutoff;
+                        s = v.lp * v.env;
+                        v.env *= v.envMul;
+                        break;
+                    }
+                    case 4:
+                    {
+                        // pitch drops fast from ~4x to the note, plus a short click
+                        const float t = (float) v.age / sr;
+                        inc *= 1.0 + 3.0 * std::exp (-t / 0.035f);
+                        s = (float) std::sin (juce::MathConstants<double>::twoPi * ph) * v.env
+                          + (t < 0.004f ? 0.35f * (1.0f - t / 0.004f) : 0.0f);
+                        v.env *= v.envMul;
+                        break;
+                    }
+                    default: break;
+                }
+                out[i] += s * v.level;
+                v.phase += inc;
+                if (v.phase >= 1.0) v.phase -= std::floor (v.phase);
+                ++v.age;
             }
+            if (v.type >= 2 && v.env < 1e-4f) { v.on = false; v.level = 0.0f; }
         }
     };
 
@@ -550,9 +614,25 @@ void SplishAudioProcessor::renderSynth (juce::AudioBuffer<float>& buffer, const 
         if (m.isNoteOn() && enabled)
         {
             auto& v = voices[(size_t) m.getNoteNumber()];
+            const float vel = m.getVelocity() / 127.0f;
+            double hz = juce::MidiMessage::getMidiNoteInHertz (m.getNoteNumber());
+            static constexpr float kGain[] = { 0.12f, 0.13f, 0.18f, 0.16f, 0.45f };
+            static constexpr float kDecay[] = { 0.0f, 0.0f, 0.28f, 0.35f, 0.32f };   // seconds to -60 dB
+            if (sound == 4)
+                while (hz > 90.0) hz *= 0.5;     // a kick, whatever the note: octaves down into 45-90 Hz
             v.on = true;
-            v.gain = 0.12f * (m.getVelocity() / 127.0f);
-            v.inc = juce::MidiMessage::getMidiNoteInHertz (m.getNoteNumber()) / sampleRate;
+            v.type = sound;
+            v.gain = kGain[sound] * vel;
+            v.inc = hz / sampleRate;
+            v.age = 0;
+            if (sound >= 2)
+            {
+                v.env = 1.0f;
+                v.envMul = std::pow (0.001f, 1.0f / (kDecay[sound] * sr));
+                v.phase = sound == 4 ? 0.0 : v.phase;
+                v.lp = 0.0f;
+                v.level = 0.0f;
+            }
         }
         else if (m.isNoteOff() || m.isNoteOn())
             voices[(size_t) m.getNoteNumber()].on = false;

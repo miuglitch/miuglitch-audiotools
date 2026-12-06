@@ -16,6 +16,7 @@
 //   click / Ctrl-click      select a node / toggle it in the selection
 //   drag a node             move it, or the whole selection (Alt: snap the other way)
 //   drag a segment handle   bend the segment
+//   drag a segment (line)   move it, both its nodes together
 //   shift + drag            draw steps on the grid
 //   alt + drag              draw lines through grid points
 //   double-click            add a node / delete a node
@@ -66,6 +67,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -87,6 +89,8 @@ private:
 
     int hitNode (juce::Point<float>) const;
     int hitHandle (juce::Point<float>) const;
+    int hitSegment (juce::Point<float>) const;   // the line between two nodes
+    void setHoverSegment (int);
     juce::Point<float> handlePos (int segment) const;
 
     void paintCurve (juce::Graphics&, const Splish::Curve&, juce::Colour, float alpha, bool fill);
@@ -110,6 +114,8 @@ private:
     std::vector<bool> selection;        // parallel to activeCurve().nodes
     enum class Drag { None, Move, Bend, Draw, Marquee, Pan } drag = Drag::None;
     int dragIndex = -1;
+    int hoverSegment = -1;
+    bool segmentDrag = false;
     bool drawSteps = false;
     juce::Point<float> dragStart;
     juce::Rectangle<float> marquee;

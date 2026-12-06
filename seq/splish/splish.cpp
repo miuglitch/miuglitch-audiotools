@@ -597,8 +597,11 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
             hasArp = a >= 0 && a < (int) ArpType::NumTypes;   // empty step: no arp
             if (hasArp) type = (ArpType) a;
         }
-        if (hasArp && ! chordLane)
-            hasChord = true;                    // an arp step plays the main chord
+        if (hasArp && ! hasChord && arpLane)
+        {
+            hasChord = true;                    // an arp step with no chord step plays
+            laneChord = p.chordIndex;           // the chord picked in the Arp panel
+        }
         if (! hasChord) hasArp = false;         // nothing to arpeggiate
         const bool asChord = hasChord && (! hasArp || type == ArpType::Chord);
         const bool single = ! hasChord;

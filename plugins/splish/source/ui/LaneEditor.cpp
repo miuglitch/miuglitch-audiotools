@@ -34,6 +34,16 @@ void LaneEditor::setGrid (int dx, bool snapOn)
     repaint();
 }
 
+void LaneEditor::setOverlay (const StepLane& l, juce::Colour c, float opacity)
+{
+    if (l == overlayLane && c == overlayColour && opacity == overlayOpacity)
+        return;
+    overlayLane = l;
+    overlayColour = c;
+    overlayOpacity = juce::jlimit (0.0f, 1.0f, opacity);
+    repaint();
+}
+
 juce::Rectangle<float> LaneEditor::plotArea() const
 {
     return getLocalBounds().toFloat().reduced (0.0f, 4.0f).withTrimmedLeft (kLabelW);
@@ -84,6 +94,24 @@ void LaneEditor::paint (juce::Graphics& g)
         const float x = xToScreen ((double) i / gridX);
         if (x >= a.getX() && x <= a.getRight())
             g.drawVerticalLine ((int) std::round (x), a.getY(), a.getBottom());
+    }
+
+    // the other lane's steps, full height, behind this lane's
+    if (overlayOpacity > 0.0f)
+    {
+        for (size_t k = 0; k < overlayLane.steps.size(); ++k)
+        {
+            const auto& st = overlayLane.steps[k];
+            if (st.id < 0) continue;
+            const double x1 = k + 1 < overlayLane.steps.size() ? overlayLane.steps[k + 1].x : 1.0;
+            const float sx0 = juce::jmax (a.getX(), xToScreen (st.x)), sx1 = juce::jmin (a.getRight(), xToScreen (x1));
+            if (sx1 <= sx0) continue;
+            const auto r = juce::Rectangle<float> (sx0, a.getY(), sx1 - sx0, a.getHeight()).reduced (0.5f, 0.0f);
+            g.setColour (overlayColour.withAlpha (overlayOpacity * 0.8f));
+            g.fillRect (r);
+            g.setColour (overlayColour.withAlpha (juce::jmin (1.0f, overlayOpacity * 2.5f)));
+            g.drawVerticalLine ((int) std::round (r.getX()), a.getY(), a.getBottom());
+        }
     }
 
     // steps

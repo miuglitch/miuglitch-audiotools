@@ -53,6 +53,7 @@ private:
     void toggleSettings();
     void selectLane (int lane);        // 0 = chords, 1 = arp; -1 = back to curves
     void refreshLaneRows();
+    void refreshLaneOverlay();
     bool laneActive() const { return activeLane >= 0; }
     void loadPresetFromFile();
 
@@ -75,6 +76,7 @@ private:
     ValueField root { "Root" }, octaves { "Octaves" }, seed { "Seed" };
     ValueField scatterAmount { "Scatter range" }, scatterChance { "Scatter amount" };
     ValueField legato { "Legato extend" }, velAmount { "Vel. scatter" }, velChance { "Vel. scatter chance" };
+    ValueField laneOverlay { "Overlay" };
     ValueField overlay { "Overlay" }, nodePos { "Node position" }, nodeValue { "Node value" };
     ValueField gridX { "Grid X" }, gridY { "Grid Y" }, smooth { "Smooth" };
 

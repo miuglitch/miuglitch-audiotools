@@ -487,6 +487,27 @@ static void testLanes()
     int first = 0, second = 0;
     for (const auto& n : pat.notes) (n.start < 8.0 ? first : second)++;
     CHECK (first == 4 * 1 && second == 4 * 2);
+
+    // an Arp-lane step plays even with ARP off; where the Chords lane is
+    // empty it arpeggiates the Arp panel's chord
+    SplishParams q;
+    q.noteCount = 8;
+    q.arpEnabled = false;
+    q.chordsEnabled = false;
+    q.chordIndex = 6;                       // 1-3-5
+    q.arpLaneOn = true;
+    q.arpLane.paint (0.0, 1.0, (int) ArpType::Chord);
+    q.chordLaneOn = true;
+    q.chordLane.paint (0.5, 1.0, 4);        // second half: 1-5
+    const auto qa = gen (q);
+    int qf = 0, qs = 0;
+    for (const auto& n : qa.notes) (n.start < 8.0 ? qf : qs)++;
+    CHECK (qf == 4 * 3 && qs == 4 * 2);
+    q.arpLaneOn = false;                    // without the arp step: single notes there
+    const auto qb = gen (q);
+    qf = qs = 0;
+    for (const auto& n : qb.notes) (n.start < 8.0 ? qf : qs)++;
+    CHECK (qf == 4 && qs == 4 * 2);
 }
 
 static void testCurve()

@@ -409,8 +409,47 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     maxNotes.setTooltip ("Safety limit: Splish never makes more notes than this");
 
     synthBtn = &makeToggle ("SYNTH", teal);
-    bindToggle (*synthBtn, SplishID::SynthOn);
-    synthBtn->setTooltip ("Preview synth: a simple triangle oscillator plays the clip");
+    {
+        // click: a menu of sounds (and Off). The button lights while a sound plays.
+        auto att = std::make_unique<juce::ParameterAttachment> (*proc.apvts.getParameter (SplishID::SynthOn), [this] (float v)
+        {
+            synthBtn->setToggleState (v > 0.5f, juce::dontSendNotification);
+        });
+        auto* onAtt = att.get();
+        onAtt->sendInitialUpdate();
+        paramAttachments.push_back (std::move (att));
+        auto voiceAtt = std::make_unique<juce::ParameterAttachment> (*proc.apvts.getParameter (SplishID::SynthVoice), [this] (float v)
+        {
+            synthBtn->setTooltip ("Preview synth (" + SplishAudioProcessor::synthVoiceNames()[(int) v]
+                                  + "). Click to pick a sound or turn it off");
+        });
+        auto* voiceRaw = voiceAtt.get();
+        voiceRaw->sendInitialUpdate();
+        paramAttachments.push_back (std::move (voiceAtt));
+        buttonParams[synthBtn] = SplishID::SynthOn;
+        synthBtn->setClickingTogglesState (false);
+        synthBtn->onClick = [this, onAtt, voiceRaw]
+        {
+            const bool on = proc.apvts.getRawParameterValue (SplishID::SynthOn)->load() > 0.5f;
+            const int cur = (int) proc.apvts.getRawParameterValue (SplishID::SynthVoice)->load();
+            juce::PopupMenu m;
+            m.addItem (1, "Off", true, ! on);
+            m.addSeparator();
+            const auto names = SplishAudioProcessor::synthVoiceNames();
+            for (int i = 0; i < names.size(); ++i)
+                m.addItem (10 + i, names[i], true, on && i == cur);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (synthBtn).withMinimumWidth (150),
+                             [onAtt, voiceRaw] (int r)
+                             {
+                                 if (r == 1) onAtt->setValueAsCompleteGesture (0.0f);
+                                 else if (r >= 10)
+                                 {
+                                     voiceRaw->setValueAsCompleteGesture ((float) (r - 10));
+                                     onAtt->setValueAsCompleteGesture (1.0f);
+                                 }
+                             });
+        };
+    }
 
     // ---- curve editor tools
     addAndMakeVisible (undoBtn);
@@ -533,8 +572,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     {
         laneTabs[(size_t) k]->setClickingTogglesState (false);
         laneTabs[(size_t) k]->onClick = [this, k] { selectLane (k); };
-        laneTabs[(size_t) k]->setTooltip (k == 0 ? "Experimental: chord changes over time (with CHORD on). Empty steps play single notes"
-                                                 : "Experimental: arp pattern changes over time (with ARP on). Empty steps play no arp");
+        laneTabs[(size_t) k]->setTooltip (k == 0 ? "Experimental: chord changes over time. Empty steps play single notes (or the Arp panel's chord under an Arp step)"
+                                                 : "Experimental: arp pattern changes over time, with or without ARP on. Empty steps play no arp");
     }
     // enable lights inside every tab: off bypasses the whole tab
     for (int t = 0; t < NumCurves + 2; ++t)
@@ -657,6 +696,17 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     };
     overlay.setTooltip ("Opacity of the other curves behind the one you edit");
     curveEditor.setOverlayOpacity (proc.getOverlayOpacity());
+    addChildComponent (laneOverlay);
+    laneOverlay.setRange (0.0, 100.0, false);
+    laneOverlay.setDefault (15.0);
+    laneOverlay.setValue (proc.getLaneOverlayOpacity() * 100.0);
+    laneOverlay.toText = [] (double v) { return juce::String ((int) std::round (v)) + " %"; };
+    laneOverlay.onChange = [this] (double v)
+    {
+        proc.setLaneOverlayOpacity ((float) v / 100.0f);
+        refreshLaneOverlay();
+    };
+    laneOverlay.setTooltip ("Opacity of the other lane's steps behind the one you edit");
 
     curveEditor.onCurveChanged = [this] (CurveId id, const Curve& c) { proc.setCurve (id, c); };
     curveEditor.onSelectionChanged = [this] { updateNodeFields(); };
@@ -839,6 +889,14 @@ void SplishAudioProcessorEditor::refreshLaneRows()
                         [arp] (int id) { return arp ? juce::String (arpTypeName ((ArpType) juce::jlimit (0, (int) ArpType::NumTypes - 1, id)))
                                                     : juce::String (chord (id).title); },
                         arp ? pink : blue);
+    refreshLaneOverlay();
+}
+
+void SplishAudioProcessorEditor::refreshLaneOverlay()
+{
+    if (! laneActive()) return;
+    const bool arp = activeLane == 1;
+    laneEditor.setOverlay (proc.getLane (! arp), arp ? blue : pink, proc.getLaneOverlayOpacity());
 }
 
 void SplishAudioProcessorEditor::selectTab (CurveId id)
@@ -940,6 +998,7 @@ void SplishAudioProcessorEditor::updateVisibility()
     }
     laneBrowser.setVisible (laneActive());
     laneDice.setVisible (laneActive());
+    laneOverlay.setVisible (laneActive());
     if (lockChordsBtn != nullptr) lockChordsBtn->setVisible (! laneActive() && curveEditor.getActive() == Scatter);
 }
 
@@ -1106,7 +1165,10 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     noteCount.repaint();
     curveEditor.setPattern (pattern);
     if (laneActive())
+    {
         laneEditor.setLane (proc.getLane (activeLane == 1));
+        refreshLaneOverlay();
+    }
     arpPreview.setPattern (params.arpType, chord (params.chordIndex).numTones * params.octaveSteps, params.arpEnabled);
     updateVisibility();
 }
@@ -1476,6 +1538,7 @@ void SplishAudioProcessorEditor::resized()
         c.removeFromTop (6);
         auto tools = c.removeFromTop (30);
         overlay.setBounds (tools.removeFromRight (120));
+        laneOverlay.setBounds (overlay.getBounds());
         resetBtn->setBounds (tools.removeFromLeft (70).reduced (0, 3));
         tools.removeFromLeft (4);
         editFitBtn.setBounds (tools.removeFromLeft (30).reduced (2, 2));

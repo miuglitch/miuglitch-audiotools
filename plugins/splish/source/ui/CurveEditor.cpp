@@ -1,5 +1,6 @@
 #include "CurveEditor.h"
 #include "Theme.h"
+#include "Cursors.h"
 
 using namespace SplishTheme;
 using Splish::Curve;
@@ -124,6 +125,8 @@ juce::String CurveEditor::getTooltip()
         return "Drag to move (Alt: toggle snap). Double-click or Delete removes it. Ctrl-click adds to the selection";
     if (hitHandle (p) >= 0)
         return "Drag up or down to bend the segment";
+    if (hitSegment (p) >= 0)
+        return "Drag to move this segment (both its nodes). Alt: toggle snap";
     return "Double-click to add a node. Drag to select. Shift-drag draws steps, Alt-drag draws lines. Wheel zooms";
 }
 
@@ -228,6 +231,32 @@ int CurveEditor::hitHandle (juce::Point<float> p) const
     return -1;
 }
 
+int CurveEditor::hitSegment (juce::Point<float> p) const
+{
+    const auto a = plotArea();
+    if (! a.expanded (2.0f).contains (p))
+        return -1;
+    const auto& n = activeCurve().nodes;
+    if (n.size() < 2)
+        return -1;
+    const double x = screenToX (p.x);
+    const float cy = yToScreen (activeCurve().smoothed().eval (x));
+    if (std::abs (p.y - cy) > 6.0f)
+        return -1;
+    for (int i = 0; i + 1 < (int) n.size(); ++i)
+        if (x >= n[(size_t) i].x && x <= n[(size_t) i + 1].x)
+            return i;
+    return -1;
+}
+
+void CurveEditor::setHoverSegment (int s)
+{
+    if (s == hoverSegment)
+        return;
+    hoverSegment = s;
+    repaint();
+}
+
 //==============================================================================
 void CurveEditor::paintCurve (juce::Graphics& g, const Curve& raw, juce::Colour col, float alpha, bool fill)
 {
@@ -305,6 +334,28 @@ void CurveEditor::paint (juce::Graphics& g)
     const auto col = curveColour (active);
     const auto& c = activeCurve();
     paintCurve (g, c, col, 1.0f, true);
+
+    // the segment under the mouse (or being moved)
+    if (hoverSegment >= 0 && hoverSegment + 1 < (int) c.nodes.size())
+    {
+        const Curve sm = c.smoothed();
+        const float sx0 = juce::jmax (a.getX(), xToScreen (c.nodes[(size_t) hoverSegment].x));
+        const float sx1 = juce::jmin (a.getRight(), xToScreen (c.nodes[(size_t) hoverSegment + 1].x));
+        if (sx1 > sx0)
+        {
+            juce::Path seg;
+            for (float x = sx0;; x = juce::jmin (sx1, x + 1.0f))
+            {
+                const float y = yToScreen (sm.eval (screenToX (x)));
+                if (seg.isEmpty()) seg.startNewSubPath (x, y); else seg.lineTo (x, y);
+                if (x >= sx1) break;
+            }
+            g.setColour (col.withAlpha (0.35f));
+            g.strokePath (seg, juce::PathStrokeType (7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (white.withAlpha (0.9f));
+            g.strokePath (seg, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+    }
 
     // bend handles
     for (int i = 0; i + 1 < (int) c.nodes.size(); ++i)
@@ -411,12 +462,25 @@ void CurveEditor::paintVelocities (juce::Graphics& g)
 //==============================================================================
 void CurveEditor::mouseMove (const juce::MouseEvent& e)
 {
+    int seg = -1;
     if (hitNode (e.position) >= 0)
         setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);   // system cursor: follows the OS size
     else if (hitHandle (e.position) >= 0)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    else if ((seg = hitSegment (e.position)) >= 0 && ! e.mods.isShiftDown() && ! e.mods.isAltDown())
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     else
+    {
+        seg = -1;
         setMouseCursor (juce::MouseCursor::CrosshairCursor);
+    }
+    setHoverSegment (seg);
+}
+
+void CurveEditor::mouseExit (const juce::MouseEvent&)
+{
+    if (drag == Drag::None)
+        setHoverSegment (-1);
 }
 
 void CurveEditor::mouseDown (const juce::MouseEvent& e)
@@ -476,6 +540,25 @@ void CurveEditor::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (const int sg = hitSegment (e.position); sg >= 0 && ! e.mods.isShiftDown() && ! e.mods.isAltDown() && ! additive)
+    {
+        // grab the segment: both its nodes move together, keeping its shape
+        selection.assign (activeCurve().nodes.size(), false);
+        selection[(size_t) sg] = selection[(size_t) sg + 1] = true;
+        selected = sg;
+        if (onSelectionChanged) onSelectionChanged();
+        drag = Drag::Move;
+        segmentDrag = true;
+        dragIndex = sg;
+        hoverSegment = sg;
+        moveOrigin = activeCurve().nodes;
+        moveOriginSel = selection;
+        setMouseCursor (SplishCursors::grabbing());
+        beginGesture();
+        repaint();
+        return;
+    }
+
     if (e.mods.isShiftDown() || e.mods.isAltDown())
     {
         drag = Drag::Draw;
@@ -505,6 +588,45 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
             const double dy = (dragStart.y - e.position.y) / a.getHeight();
             const size_t n = moveOrigin.size();
             const bool snapping = snap != e.mods.isAltDown();
+
+            if (segmentDrag)
+            {
+                // the segment keeps its shape: one offset for both nodes, by
+                // whole grid steps while snapping, and never past its neighbours
+                const size_t s0 = (size_t) dragIndex, s1 = s0 + 1;
+                const auto& n0 = moveOrigin[s0];
+                const auto& n1 = moveOrigin[s1];
+                double ddy = dy, ddx = dx;
+                if (snapping && active != Splish::Pitch && active != Splish::Velocity)
+                    ddy = std::round (ddy * gridY) / gridY;
+                ddy = juce::jlimit (-juce::jmin (n0.y, n1.y), 1.0 - juce::jmax (n0.y, n1.y), ddy);
+                if (s0 == 0 || s1 + 1 == n)
+                    ddx = 0.0;   // the clip's first and last node stay at its ends
+                else
+                {
+                    if (snapping)
+                        ddx = std::round (ddx * gridX) / gridX;
+                    ddx = juce::jlimit (moveOrigin[s0 - 1].x - n0.x, moveOrigin[s1 + 1].x - n1.x, ddx);
+                }
+                c.nodes = moveOrigin;
+                c.nodes[s0].x = n0.x + ddx;
+                c.nodes[s1].x = n1.x + ddx;
+                c.nodes[s0].y = juce::jlimit (0.0, 1.0, n0.y + ddy);
+                c.nodes[s1].y = juce::jlimit (0.0, 1.0, n1.y + ddy);
+                if (active == Splish::Pitch || active == Splish::Velocity)
+                {
+                    // whole notes / velocities, same step for both
+                    const double y0 = snapY (c.nodes[s0].y, false);
+                    const double shift = y0 - c.nodes[s0].y;
+                    c.nodes[s0].y = y0;
+                    c.nodes[s1].y = snapY (juce::jlimit (0.0, 1.0, c.nodes[s1].y + shift), false);
+                }
+                selection = moveOriginSel;
+                selected = (int) s0;
+                commit();
+                if (onSelectionChanged) onSelectionChanged();
+                break;
+            }
 
             std::vector<std::pair<CurveNode, bool>> moved;
             moved.reserve (n);
@@ -587,9 +709,16 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
-void CurveEditor::mouseUp (const juce::MouseEvent&)
+void CurveEditor::mouseUp (const juce::MouseEvent& e)
 {
     const bool wasMarquee = drag == Drag::Marquee;
+    if (segmentDrag)
+    {
+        segmentDrag = false;
+        hoverSegment = -1;
+        mouseMove (e);   // hover and cursor for wherever the mouse is now
+        repaint();
+    }
     drag = Drag::None;
     dragIndex = -1;
     gestureArmed = false;

@@ -37,6 +37,7 @@ namespace SplishID
     inline const juce::String ArpType       = "arp_type";
     inline const juce::String Seed          = "seed";
     inline const juce::String SynthOn       = "synth_on";
+    inline const juce::String SynthVoice    = "synth_voice";
     inline const juce::String NoteMin       = "note_min";
     inline const juce::String NoteMax       = "note_max";
     inline const juce::String KeyFollow     = "key_follow";
@@ -117,6 +118,8 @@ public:
 
     float getOverlayOpacity() const;
     void setOverlayOpacity (float);
+    float getLaneOverlayOpacity() const;
+    void setLaneOverlayOpacity (float);
     static juce::File splishFolder();               // Documents/MIUGLITCH/Splish
     static juce::File presetFolder();               // the user's choice, else splishFolder()/Presets
     static void setPresetFolder (const juce::File&);
@@ -158,12 +161,19 @@ private:
 
     void stopAllNotes (juce::MidiBuffer&, int sampleOffset);
     void renderSynth (juce::AudioBuffer<float>&, const juce::MidiBuffer&);
+public:
+    static juce::StringArray synthVoiceNames();
+private:
 
-    // Preview synth: one triangle voice per key (Splish never overlaps a key).
+    // Preview synth: one voice per key (Splish never overlaps a key).
+    // Sounds: Triangle, Sine, Triangle Pluck, Saw Pluck, Bass Drum.
     struct Voice
     {
         double phase = 0.0, inc = 0.0;
-        float level = 0.0f, gain = 0.0f;
+        float level = 0.0f, gain = 0.0f;   // gate smoother (click-free on / off)
+        float env = 0.0f, envMul = 1.0f;   // plucks + drum: exponential decay
+        float lp = 0.0f;                   // saw pluck: low-pass state
+        int age = 0, type = 0;             // samples since note on, sound
         bool on = false;
     };
     std::array<Voice, 128> voices {};
@@ -178,7 +188,7 @@ private:
         std::atomic<float>* scatterChance; std::atomic<float>* arpOn; std::atomic<float>* chord;
         std::atomic<float>* octaves; std::atomic<float>* arpType; std::atomic<float>* seed;
         std::atomic<float>* legato; std::atomic<float>* velocityDir; std::atomic<float>* velocityAmount;
-        std::atomic<float>* velocityChance; std::atomic<float>* synthOn;
+        std::atomic<float>* velocityChance; std::atomic<float>* synthOn; std::atomic<float>* synthVoice;
         std::atomic<float>* noteMin; std::atomic<float>* noteMax; std::atomic<float>* keyFollow;
         std::atomic<float>* retrigger; std::atomic<float>* hold; std::atomic<float>* keyVelocity;
         std::atomic<float>* distScatter; std::atomic<float>* retrigOn; std::atomic<float>* retrigPulse;
