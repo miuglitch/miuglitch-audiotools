@@ -26,6 +26,7 @@ namespace SplishTheme
     inline juce::Colour pink      { 0xfff15bb5 };
     inline juce::Colour white     { 0xffffffff };   // strongest contrast (dark ink on light styles)
     inline juce::Colour black     { 0xff000000 };   // text on lit buttons
+    inline const juce::Colour red { 0xffff3434 };   // Retrigger Pitch, the same in every style
     inline juce::Colour shadow    { 0xff000000 };   // cast shadows (warm brown on Sand)
     inline float shadowAlpha = 1.0f;                // light styles use softer shadows
 
@@ -172,8 +173,9 @@ namespace SplishTheme
             g.setColour (on ? accent : (over ? panelHi.brighter (0.08f) : panelHi));
             if (down) g.setColour (accent.withAlpha (0.6f));
             g.fillRoundedRectangle (r, 3.0f);
-            g.setColour (on ? accent : line);
-            g.drawRoundedRectangle (r, 3.0f, 1.0f);
+            // buttons with the "frame" property show their colour as a frame when off
+            g.setColour (on || b.getProperties().contains ("frame") ? accent : line);
+            g.drawRoundedRectangle (r, 3.0f, b.getProperties().contains ("frame") ? 1.4f : 1.0f);
             // top highlight: lit from above
             g.setColour (juce::Colours::white.withAlpha (on ? 0.22f : 0.05f));
             g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 3.0f, r.getRight() - 3.0f);
@@ -182,7 +184,7 @@ namespace SplishTheme
         void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
         {
             g.setFont (font (juce::jmin (14.0f, b.getHeight() * 0.55f), true));
-            g.setColour (b.getToggleState() ? black : text);
+            g.setColour (b.getToggleState() ? (b.getProperties().contains ("darkText") ? juce::Colours::black : black) : text);
             g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (2).reduced (2), juce::Justification::centred, 1);
         }
 

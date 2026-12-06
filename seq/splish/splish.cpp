@@ -1,5 +1,6 @@
 #include "splish.h"
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <cstdio>
 
@@ -172,7 +173,7 @@ namespace
         return (double) (z >> 11) * (1.0 / 9007199254740992.0);
     }
 
-    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue, ArpShuffle };
+    enum Stream : std::uint64_t { ScatterChance = 1, ScatterValue, ArpChance, ArpRandom, VelocityChance, VelocityValue, ArpShuffle, DistScatter };
 
     // Random offset of 1..range in the given direction (never 0).
     int scatterOffset (ScatterDir dir, int range, double r)
@@ -368,6 +369,52 @@ std::vector<int> arpIndices (ArpType type, int m, int count, std::uint32_t seed)
     }
 }
 
+int StepLane::at (double x) const
+{
+    int id = -1;
+    for (const auto& s : steps)
+    {
+        if (s.x > x) break;
+        id = s.id;
+    }
+    return id;
+}
+
+void StepLane::paint (double from, double to, int id)
+{
+    from = std::clamp (from, 0.0, 1.0);
+    to = std::clamp (to, 0.0, 1.0);
+    if (to <= from) return;
+    const int after = at (to);
+    std::vector<Step> out;
+    for (const auto& s : steps)
+        if (s.x < from) out.push_back (s);
+    out.push_back ({ from, id });
+    if (to < 1.0) out.push_back ({ to, after });
+    for (const auto& s : steps)
+        if (s.x > to) out.push_back (s);
+    // merge neighbours with the same id; drop a lane that is all "-1"
+    std::vector<Step> merged;
+    for (const auto& s : out)
+    {
+        if (! merged.empty() && merged.back().x == s.x) { merged.back().id = s.id; continue; }
+        if ((! merged.empty() && merged.back().id == s.id) || (merged.empty() && s.id == -1 && s.x == 0.0))
+            continue;
+        merged.push_back (s);
+    }
+    bool any = false;
+    for (const auto& s : merged) any = any || s.id >= 0;
+    steps = any ? merged : std::vector<Step> {};
+}
+
+bool StepLane::operator== (const StepLane& o) const
+{
+    if (steps.size() != o.steps.size()) return false;
+    for (size_t i = 0; i < steps.size(); ++i)
+        if (steps[i].x != o.steps[i].x || steps[i].id != o.steps[i].id) return false;
+    return true;
+}
+
 int Pattern::modWheelAt (double x) const
 {
     if (modWheel.empty())
@@ -404,24 +451,47 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
     const std::uint16_t mask = useScale ? scaleMask (p.scaleIndex) : (std::uint16_t) 0;
 
     // Arp tones: scale steps when a scale is on, semitones when not.
-    std::vector<int> tones;
-    std::vector<int> arpIdx;
-    if (p.arpEnabled)
+    auto makeTones = [&] (int chordIndex)
     {
-        const auto& ch = chord (p.chordIndex);
+        std::vector<int> tv;
+        const auto& ch = chord (chordIndex);
         const int octave = useScale ? scaleSize (mask) : 12;
         const int octaves = std::clamp (p.octaveSteps, 1, 4);
         for (int o = 0; o < octaves; ++o)
             for (int t = 0; t < ch.numTones; ++t)
-                tones.push_back ((useScale ? ch.degrees[(size_t) t] : ch.semis[(size_t) t]) + o * octave);
+                tv.push_back ((useScale ? ch.degrees[(size_t) t] : ch.semis[(size_t) t]) + o * octave);
+        return tv;
+    };
+    std::vector<int> tones;
+    std::vector<int> arpIdx;
+    if (p.arpEnabled)
+    {
+        tones = makeTones (p.chordIndex);
         arpIdx = arpIndices (p.arpType, (int) tones.size(), n, p.seed);
     }
+    // chord / arp lanes: tones and arp sequences per (chord, type), built on demand
+    const bool lanes = p.arpEnabled && (! p.chordLane.steps.empty() || ! p.arpLane.steps.empty());
+    std::map<int, std::vector<int>> laneTones;
+    std::map<std::pair<int, int>, std::vector<int>> laneIdx;
     auto toneOffset = [&] (int base, int tone)
     {
         return useScale ? scaleStep (base, tone, root, mask) : base + tone;
     };
 
-    const auto t = onsets (curves[Distribution], n, spanFraction);
+    auto t = onsets (curves[Distribution], n, spanFraction);
+    if (const double sc = std::clamp (p.distributionScatter, 0.0, 1.0); sc > 0.0)
+    {
+        // each note moves at most halfway to its neighbour on that side, so
+        // the order (and the gaps the note lengths are measured on) holds
+        const auto base = t;
+        for (int i = 0; i < n; ++i)
+        {
+            const double u = rand01 (p.seed, (std::uint64_t) i, DistScatter) * 2.0 - 1.0;
+            const double room = u < 0.0 ? (i > 0 ? base[(size_t) i] - base[(size_t) i - 1] : 0.0)
+                                        : (i + 1 < n ? base[(size_t) i + 1] : 1.0) - base[(size_t) i];
+            t[(size_t) i] = base[(size_t) i] + u * sc * room * 0.5;
+        }
+    }
     out.notes.reserve ((size_t) n * (p.arpEnabled && p.arpType == ArpType::Chord ? tones.size() : 1));
 
     for (int i = 0; i < n; ++i)
@@ -468,15 +538,31 @@ Pattern generate (const SplishParams& p, const ClipSpec& clip)
         // arp offset (100%), rounded to whole scale steps / semitones
         const double amount = std::clamp (curves[ArpAmount].eval (x), 0.0, 1.0);
         auto blended = [&] (int tone) { return toneOffset (pitch, (int) std::lround (tone * amount)); };
-        if (! tones.empty() && p.arpType == ArpType::Chord)
+        const std::vector<int>* noteTones = &tones;
+        ArpType type = p.arpType;
+        int toneIndex = arpIdx.empty() ? 0 : arpIdx[(size_t) i];
+        if (lanes)
         {
-            for (int tone : tones)
+            const int c = p.chordLane.at (x), a = p.arpLane.at (x);
+            const int chordIndex = c >= 0 ? std::clamp (c, 0, numChords() - 1) : p.chordIndex;
+            if (a >= 0 && a < (int) ArpType::NumTypes) type = (ArpType) a;
+            auto& tv = laneTones[chordIndex];
+            if (tv.empty()) tv = makeTones (chordIndex);
+            noteTones = &tv;
+            auto& seq = laneIdx[{ chordIndex, (int) type }];
+            if (seq.empty() && type != ArpType::Chord) seq = arpIndices (type, (int) tv.size(), n, p.seed);
+            toneIndex = seq.empty() ? 0 : seq[(size_t) i];
+        }
+        const auto& useTones = *noteTones;
+        if (! useTones.empty() && type == ArpType::Chord)
+        {
+            for (int tone : useTones)
                 out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (blended (tone), useScale, root, mask), vel });
             continue;
         }
-        if (! tones.empty())
+        if (! useTones.empty())
         {
-            pitch = blended (tones[(size_t) arpIdx[(size_t) i]]);
+            pitch = blended (useTones[(size_t) std::clamp (toneIndex, 0, (int) useTones.size() - 1)]);
         }
 
         out.notes.push_back ({ start, dur, (std::uint8_t) clampPitch (pitch, useScale, root, mask), vel });

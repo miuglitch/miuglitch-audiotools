@@ -359,11 +359,11 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     // ---- curve editor tools
     addAndMakeVisible (undoBtn);
     addAndMakeVisible (redoBtn);
-    undoBtn.onClick = [this] { curveEditor.undo(); };
-    redoBtn.onClick = [this] { curveEditor.redo(); };
+    undoBtn.onClick = [this] { if (laneActive()) laneEditor.undo(); else curveEditor.undo(); };
+    redoBtn.onClick = [this] { if (laneActive()) laneEditor.redo(); else curveEditor.redo(); };
     resetBtn = &makeToggle ("RESET", orange);
     resetBtn->setClickingTogglesState (false);
-    resetBtn->onClick = [this] { curveEditor.resetActive(); };
+    resetBtn->onClick = [this] { if (laneActive()) laneEditor.clear(); else curveEditor.resetActive(); };
     resetBtn->setTooltip ("Reset this curve to its default");
     curveEditor.onHistoryChanged = [this] { updateHistoryButtons(); };
     updateHistoryButtons();
@@ -375,7 +375,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
         f->setLinearPixels (400.0);
         f->setDefault (8.0);
         f->onChange = [this] (double) { proc.setCurveGrid (false, (int) gridX.getValue()); proc.setCurveGrid (true, (int) gridY.getValue());
-                                        curveEditor.setGrid ((int) gridX.getValue(), (int) gridY.getValue(), snapBtn->getToggleState()); };
+                                        curveEditor.setGrid ((int) gridX.getValue(), (int) gridY.getValue(), snapBtn->getToggleState());
+                                        laneEditor.setGrid ((int) gridX.getValue(), snapBtn->getToggleState()); };
     }
     gridX.setValue (proc.getCurveGrid (false));
     gridY.setValue (proc.getCurveGrid (true));
@@ -387,9 +388,11 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     {
         proc.setCurveSnap (snapBtn->getToggleState());
         curveEditor.setGrid ((int) gridX.getValue(), (int) gridY.getValue(), snapBtn->getToggleState());
+        laneEditor.setGrid ((int) gridX.getValue(), snapBtn->getToggleState());
     };
     snapBtn->setTooltip ("Snap nodes to the curve grid. Hold Alt while dragging a node to do the opposite");
     curveEditor.setGrid (proc.getCurveGrid (false), proc.getCurveGrid (true), proc.getCurveSnap());
+    laneEditor.setGrid (proc.getCurveGrid (false), proc.getCurveSnap());
 
     smooth.setRange (0.0, 100.0, false);
     smooth.setDefault (0.0);
@@ -460,6 +463,78 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
         b.onClick = [this, i] { selectTab ((CurveId) i); };
         tabs[(size_t) i] = &b;
     }
+
+    // ---- experimental lanes: chords / arp types over time
+    laneTabs[0] = &makeToggle ("CHORDS", blue);
+    laneTabs[1] = &makeToggle ("ARP", pink);
+    for (int k = 0; k < 2; ++k)
+    {
+        laneTabs[(size_t) k]->setClickingTogglesState (false);
+        laneTabs[(size_t) k]->onClick = [this, k] { selectLane (k); };
+        laneTabs[(size_t) k]->setTooltip (k == 0 ? "Experimental: chord changes over time (with ARP on)"
+                                                 : "Experimental: arp pattern changes over time (with ARP on)");
+    }
+    addChildComponent (laneEditor);
+    laneEditor.onChange = [this] (const StepLane& l) { proc.setLane (activeLane == 1, l); };
+    laneEditor.onHistoryChanged = [this] { updateHistoryButtons(); };
+    addChildComponent (laneBrowser);
+    laneBrowser.makeItems = [this] { return activeLane == 1 ? arpBrowser.makeItems() : chordBrowser.makeItems(); };
+    laneBrowser.getMarked = [this]
+    {
+        std::vector<bool> m ((size_t) (activeLane == 1 ? (int) ArpType::NumTypes : numChords()), false);
+        for (int id : proc.getPalette (activeLane == 1))
+            if (id >= 0 && id < (int) m.size()) m[(size_t) id] = true;
+        return m;
+    };
+    laneBrowser.onToggle = [this] (int id, bool on)
+    {
+        auto pal = proc.getPalette (activeLane == 1);
+        pal.erase (std::remove (pal.begin(), pal.end(), id), pal.end());
+        if (on) pal.push_back (id);
+        std::sort (pal.begin(), pal.end());
+        proc.setPalette (activeLane == 1, pal);
+        refreshLaneRows();
+    };
+    laneBrowser.setTooltip ("Pick which ones the lane offers. Click to highlight, click again to remove. Programmed steps stay");
+
+    // ---- distribution scatter (distribution tab)
+    addChildComponent (distScatter);
+    bindField (distScatter, SplishID::DistScatter);
+    distScatter.toText = [] (double v) { return juce::String (v, 1) + " %"; };
+    distScatter.setTooltip ("Moves each note's start at random, up to halfway to its neighbours at 100%. Notes never overlap");
+
+    // ---- Retrigger Pitch (top bar)
+    retrigPitchBtn = &makeToggle ("RETRIGGER PITCH", SplishTheme::red);
+    retrigPitchBtn->getProperties().set ("frame", true);
+    retrigPitchBtn->getProperties().set ("darkText", true);
+    bindToggle (*retrigPitchBtn, SplishID::RetrigOn);
+    retrigPitchBtn->setTooltip ("Plays the root key, retriggered at the frequency of each note (A = 440 hits a second). For pitched drums or granular sampling");
+    addAndMakeVisible (retrigCog);
+    retrigCog.setFixedColour (SplishTheme::red);
+    retrigCog.setTooltip ("Retrigger Pitch settings: hit length and the highest rate");
+    retrigCog.onClick = [this]
+    {
+        const bool show = ! retrigPanel.isVisible();
+        retrigPanel.setVisible (show);
+        retrigCog.setToggleState (show, juce::dontSendNotification);
+        if (show) retrigPanel.toFront (false);
+    };
+    addChildComponent (retrigPanel);
+    retrigPanel.title = "RETRIGGER PITCH";
+    for (auto* f : { &retrigPulse, &retrigMax })
+    {
+        retrigPanel.addAndMakeVisible (*f);
+        f->setLabel ({});
+        f->setAccent (SplishTheme::red);
+    }
+    bindField (retrigPulse, SplishID::RetrigPulse);
+    retrigPulse.setMode (ValueField::Mode::Log);
+    retrigPulse.toText = [] (double v) { return juce::String (v, v < 10.0 ? 2 : 1) + " ms"; };
+    retrigPulse.setTooltip ("Length of each hit (never longer than 90% of the time between hits)");
+    bindField (retrigMax, SplishID::RetrigMaxHz);
+    retrigMax.setMode (ValueField::Mode::Log);
+    retrigMax.toText = [] (double v) { return juce::String ((int) v) + " Hz"; };
+    retrigMax.setTooltip ("Highest retrigger rate. Higher notes drop by octaves until they fit. Very dense output is thinned evenly to stay safe");
 
     overlay.setRange (0.0, 100.0, false);
     overlay.setDefault (35.0);
@@ -603,8 +678,41 @@ void SplishAudioProcessorEditor::bindField (ValueField& f, const juce::String& i
 }
 
 //==============================================================================
+void SplishAudioProcessorEditor::selectLane (int lane)
+{
+    activeLane = lane;
+    for (int i = 0; i < NumCurves; ++i)
+        tabs[(size_t) i]->setToggleState (false, juce::dontSendNotification);
+    for (int k = 0; k < 2; ++k)
+        if (laneTabs[(size_t) k] != nullptr)
+            laneTabs[(size_t) k]->setToggleState (k == lane, juce::dontSendNotification);
+    laneBrowser.title = lane == 1 ? "Arp patterns for the lane" : "Chords for the lane";
+    laneBrowser.setSelected (-1, lane == 1 ? "ARP PATTERNS..." : "CHORDS...");
+    laneEditor.setLane (proc.getLane (lane == 1));
+    refreshLaneRows();
+    curveEditor.setVisible (false);
+    laneEditor.setVisible (true);
+    updateHistoryButtons();
+    updateVisibility();
+}
+
+void SplishAudioProcessorEditor::refreshLaneRows()
+{
+    const bool arp = activeLane == 1;
+    laneEditor.setRows (proc.getPalette (arp),
+                        [arp] (int id) { return arp ? juce::String (arpTypeName ((ArpType) juce::jlimit (0, (int) ArpType::NumTypes - 1, id)))
+                                                    : juce::String (chord (id).title); },
+                        arp ? pink : blue);
+}
+
 void SplishAudioProcessorEditor::selectTab (CurveId id)
 {
+    activeLane = -1;
+    for (int k = 0; k < 2; ++k)
+        if (laneTabs[(size_t) k] != nullptr)
+            laneTabs[(size_t) k]->setToggleState (false, juce::dontSendNotification);
+    laneEditor.setVisible (false);
+    curveEditor.setVisible (true);
     for (int i = 0; i < NumCurves; ++i)
         tabs[(size_t) i]->setToggleState (i == id, juce::dontSendNotification);
     curveEditor.setActive (id);
@@ -662,6 +770,26 @@ void SplishAudioProcessorEditor::updateVisibility()
                                 (juce::Component*) &velAmount, (juce::Component*) &velChance })
         if (c != nullptr) c->setVisible (velocityTab);
     legato.setVisible (curveEditor.getActive() == NoteLength);
+    distScatter.setVisible (curveEditor.getActive() == Distribution);
+
+    // lane tabs: the lane editor replaces the curve editor and its curve-only controls
+    if (laneActive())
+    {
+        for (juce::Component* c : { (juce::Component*) scUp, (juce::Component*) scDown, (juce::Component*) scBi,
+                                    (juce::Component*) &scatterAmount, (juce::Component*) &scatterChance,
+                                    (juce::Component*) velUp, (juce::Component*) velDown, (juce::Component*) velBi,
+                                    (juce::Component*) &velAmount, (juce::Component*) &velChance, (juce::Component*) &legato,
+                                    (juce::Component*) &distScatter, (juce::Component*) &nodePos, (juce::Component*) &nodeValue,
+                                    (juce::Component*) &gridY, (juce::Component*) &smooth, (juce::Component*) &overlay })
+            if (c != nullptr) c->setVisible (false);
+    }
+    else
+    {
+        for (juce::Component* c : { (juce::Component*) &nodePos, (juce::Component*) &nodeValue, (juce::Component*) &gridY,
+                                    (juce::Component*) &smooth, (juce::Component*) &overlay })
+            c->setVisible (true);
+    }
+    laneBrowser.setVisible (laneActive());
 }
 
 //==============================================================================
@@ -736,7 +864,14 @@ void SplishAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
         if (e.eventComponent != nullptr && e.eventComponent->getTopLevelComponent() == getTopLevelComponent())
             toggleSettings();
     }
-    for (auto* b : { &chordBrowser, &arpBrowser })
+    if (retrigPanel.isVisible() && e.eventComponent != &retrigCog
+        && e.eventComponent != &retrigPanel && ! retrigPanel.isParentOf (e.eventComponent)
+        && e.eventComponent != nullptr && e.eventComponent->getTopLevelComponent() == getTopLevelComponent())
+    {
+        retrigPanel.setVisible (false);
+        retrigCog.setToggleState (false, juce::dontSendNotification);
+    }
+    for (auto* b : { &chordBrowser, &arpBrowser, &laneBrowser })
         if (b->isOpen() && e.eventComponent != b && ! b->popupContains (e.eventComponent))
             b->close();
     // clicking anywhere else closes open fields and the preset list
@@ -814,6 +949,8 @@ void SplishAudioProcessorEditor::refreshFromPattern()
     }
     noteCount.repaint();
     curveEditor.setPattern (pattern);
+    if (laneActive())
+        laneEditor.setLane (proc.getLane (activeLane == 1));
     arpPreview.setPattern (params.arpType, chord (params.chordIndex).numTones * params.octaveSteps, params.arpEnabled);
     updateVisibility();
 }
@@ -870,8 +1007,8 @@ void SplishAudioProcessorEditor::loadPresetFromFile()
 
 void SplishAudioProcessorEditor::updateHistoryButtons()
 {
-    undoBtn.setEnabled (curveEditor.canUndo());
-    redoBtn.setEnabled (curveEditor.canRedo());
+    undoBtn.setEnabled (laneActive() ? laneEditor.canUndo() : curveEditor.canUndo());
+    redoBtn.setEnabled (laneActive() ? laneEditor.canRedo() : curveEditor.canRedo());
 }
 
 void SplishAudioProcessorEditor::switchLengthMode (bool toTime)
@@ -1021,6 +1158,10 @@ void SplishAudioProcessorEditor::resized()
         saveBtn->setBounds (t.removeFromLeft (60).reduced (0, 4));
         t.removeFromLeft (6);
         loadBtn->setBounds (t.removeFromLeft (60).reduced (0, 4));
+        t.removeFromLeft (16);
+        retrigPitchBtn->setBounds (t.removeFromLeft (150).reduced (0, 4));
+        t.removeFromLeft (4);
+        retrigCog.setBounds (t.removeFromLeft (32));
     }
 
     r.reduce (8, 0);
@@ -1062,6 +1203,22 @@ void SplishAudioProcessorEditor::resized()
         addRow ("Max notes", maxNotes);
         addRow ("MIDI in", *keyVelBtn);
         addRow ("Hints", *tooltipsBtn);
+    }
+
+    {
+        const int w = 300, rowH = 40;
+        retrigPanel.setBounds (juce::Rectangle<int> (w, 30 + 2 * rowH + 24)
+                                   .withPosition (retrigCog.getX() - 20, topBar.getBottom() - 4));
+        auto sp = retrigPanel.getLocalBounds().reduced (18).withTrimmedTop (24);
+        retrigPanel.labels.clear();
+        auto addRow = [&] (const juce::String& label, juce::Component& comp)
+        {
+            auto rr = sp.removeFromTop (rowH).reduced (0, 4);
+            retrigPanel.labels.push_back ({ label, rr.removeFromLeft (100) });
+            comp.setBounds (rr);
+        };
+        addRow ("Hit length", retrigPulse);
+        addRow ("Max rate", retrigMax);
     }
 
     controlsPanel = bottom.removeFromLeft (juce::jlimit (460, 600, (int) (getWidth() * 0.36)));
@@ -1134,22 +1291,27 @@ void SplishAudioProcessorEditor::resized()
         tools.removeFromLeft (6);
         snapBtn->setBounds (tools.removeFromLeft (60).reduced (0, 3));
         tools.removeFromLeft (12);
-        smooth.setBounds (tools.removeFromLeft (110));
+        smooth.setBounds (tools.withWidth (110));
+        laneBrowser.setBounds (tools.withWidth (200).reduced (0, 1));
 
-        const int tw = tabRow.getWidth() / NumCurves;
+        const int tw = tabRow.getWidth() / (NumCurves + 2);
         for (int i = 0; i < NumCurves; ++i)
             tabs[(size_t) i]->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
+        for (auto* b : laneTabs)
+            b->setBounds (tabRow.removeFromLeft (tw).reduced (2, 0));
 
         c.removeFromTop (6);
         auto fieldRow = c.removeFromBottom (40);
         c.removeFromBottom (6);
         curveEditor.setBounds (c);
+        laneEditor.setBounds (c);
 
         nodePos.setBounds (fieldRow.removeFromLeft (150));
         fieldRow.removeFromLeft (8);
         nodeValue.setBounds (fieldRow.removeFromLeft (150));
         fieldRow.removeFromLeft (24);
         legato.setBounds (fieldRow.withWidth (160));
+        distScatter.setBounds (fieldRow.withWidth (160));
         {
             auto v = fieldRow;
             velUp->setBounds (v.removeFromLeft (50).reduced (0, 6));

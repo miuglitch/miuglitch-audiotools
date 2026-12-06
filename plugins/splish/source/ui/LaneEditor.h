@@ -1,0 +1,70 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <functional>
+#include <vector>
+
+#include "seq/splish/splish.h"
+#include "Timeline.h"
+
+//==============================================================================
+// Step editor for the experimental Chords / Arp lanes. Rows are the chords
+// (or arp types) picked in the browser; the horizontal grid is the curve
+// grid (Grid X) with Snap. Each step stores a fixed chord / arp id, so
+// changing which rows are shown never changes what is programmed.
+//
+//   click / drag in a row    paint that chord over the cells
+//   right-click / Alt-drag   clear back to the plugin's own chord / arp type
+//==============================================================================
+class LaneEditor : public juce::Component,
+                   public juce::TooltipClient
+{
+public:
+    explicit LaneEditor (Timeline&);
+
+    void setLane (const Splish::StepLane&);
+    const Splish::StepLane& getLane() const { return lane; }
+    void setRows (std::vector<int> ids, std::function<juce::String (int)> nameOf, juce::Colour accent);
+    void setGrid (int divisionsX, bool snapOn);
+
+    void undo();
+    void redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    void clear();
+
+    std::function<void (const Splish::StepLane&)> onChange;
+    std::function<void()> onHistoryChanged;
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    juce::String getTooltip() override;
+
+    bool dragging() const { return painting; }
+
+private:
+    juce::Rectangle<float> plotArea() const;
+    float xToScreen (double x) const;
+    double screenToX (float sx) const;
+    int rowAt (float y) const;
+    void paintRange (double x0, double x1);
+    void pushUndo();
+
+    Timeline& timeline;
+    Splish::StepLane lane, before;
+    std::vector<int> rows;
+    std::function<juce::String (int)> nameOf;
+    juce::Colour accent;
+    int gridX = 8;
+    bool snap = true;
+
+    bool painting = false;
+    int paintId = -1;
+    double anchorX = 0.0;
+    std::vector<Splish::StepLane> undoStack, redoStack;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LaneEditor)
+};

@@ -43,6 +43,10 @@ namespace SplishID
     inline const juce::String Retrigger     = "retrigger";
     inline const juce::String Hold          = "hold";
     inline const juce::String KeyVelocity   = "key_velocity";
+    inline const juce::String DistScatter   = "dist_scatter";
+    inline const juce::String RetrigOn      = "retrig_on";
+    inline const juce::String RetrigPulse   = "retrig_pulse_ms";
+    inline const juce::String RetrigMaxHz   = "retrig_max_hz";
 }
 
 class SplishAudioProcessor : public juce::AudioProcessor,
@@ -84,6 +88,12 @@ public:
     // Message thread API for the editor
     Splish::Curve getCurve (Splish::CurveId) const;
     void setCurve (Splish::CurveId, const Splish::Curve&);
+
+    // Experimental chord / arp lanes, and which chords / arp types their editors show
+    Splish::StepLane getLane (bool arp) const;
+    void setLane (bool arp, const Splish::StepLane&);
+    std::vector<int> getPalette (bool arp) const;
+    void setPalette (bool arp, const std::vector<int>&);
 
     Splish::SplishParams snapshotParams() const;
     Splish::HostInfo getHostInfo() const;
@@ -149,10 +159,22 @@ private:
         std::atomic<float>* velocityChance; std::atomic<float>* synthOn;
         std::atomic<float>* noteMin; std::atomic<float>* noteMax; std::atomic<float>* keyFollow;
         std::atomic<float>* retrigger; std::atomic<float>* hold; std::atomic<float>* keyVelocity;
+        std::atomic<float>* distScatter; std::atomic<float>* retrigOn; std::atomic<float>* retrigPulse;
+        std::atomic<float>* retrigMaxHz;
     } raw {};
 
     mutable juce::CriticalSection curveLock;
     std::array<Splish::Curve, Splish::NumCurves> curves = Splish::SplishParams::defaultCurves();
+    Splish::StepLane chordLane, arpLane;   // under curveLock
+
+    // Retrigger Pitch voices: each playing note becomes a train of hits on the root key
+    struct RetrigVoice { double periodSamples = 0.0, next = 0.0; std::int64_t end = 0; int velocity = 100; };
+    std::vector<RetrigVoice> retrigVoices;
+    std::int64_t retrigOffAt = -1;     // pending note-off of the root key
+    int retrigKey = -1;
+    struct Hit { int offset; int velocity; double period; };
+    std::vector<Hit> hits;
+    void renderRetrigger (juce::MidiBuffer&, int numSamples);
 
     std::atomic<int> paramsVersion { 1 };
     std::atomic<int> patternVersion { 0 };

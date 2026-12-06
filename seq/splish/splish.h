@@ -40,6 +40,21 @@ const char* curveName (CurveId id);
 
 constexpr int kMaxNotes = 500000;
 
+// A stepped lane over the clip: each step holds an id from its start x
+// (0..1) until the next step. Id -1 means "use the plugin's own setting".
+// Ids are fixed (chord / arp type indices), so changing which ones the editor
+// shows never changes what is programmed.
+struct StepLane
+{
+    struct Step { double x; int id; };
+    std::vector<Step> steps;   // sorted by x; empty = lane off
+
+    int at (double x) const;
+    void paint (double from, double to, int id);   // sets [from, to) to id
+    bool operator== (const StepLane& o) const;
+    bool operator!= (const StepLane& o) const { return ! (*this == o); }
+};
+
 struct SplishParams
 {
     // Length (ignored by clipForLength, i.e. in Splaesh)
@@ -76,11 +91,18 @@ struct SplishParams
     int velocityAmount = 20;    // 0..126
     double velocityChance = 0.0;
 
+    // Distribution scatter, 0..1: moves each note's start at random. At 1 a
+    // note can move halfway to either neighbour, so notes never cross.
+    double distributionScatter = 0.0;
+
     // Arp
     bool arpEnabled = false;
     int chordIndex = 6;         // 1-3-5
     int octaveSteps = 1;        // 1..4
     ArpType arpType = ArpType::Up;
+
+    // Experimental: chord / arp type changes over time (override the above where set)
+    StepLane chordLane, arpLane;
 
     std::uint32_t seed = 1;
 

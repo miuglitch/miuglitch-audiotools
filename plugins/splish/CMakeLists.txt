@@ -28,6 +28,9 @@ miuglitch_add_plugin(Splish
         source/ui/PianoRoll.h
         source/ui/CurveEditor.cpp
         source/ui/CurveEditor.h
+        source/ui/LaneEditor.cpp
+        source/ui/LaneEditor.h
+        source/ui/Browser.h
         source/ui/MidiExport.cpp
         source/ui/MidiExport.h)
 

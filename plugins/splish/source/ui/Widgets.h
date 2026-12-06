@@ -321,7 +321,8 @@ private:
 class CogButton : public juce::Button
 {
 public:
-    CogButton() : juce::Button ("Settings") { setTooltip ("Settings: visual style, max notes, key velocity"); }
+    CogButton() : juce::Button ("Settings") { setTooltip ("Settings: visual style, max notes, key velocity, hints"); }
+    void setFixedColour (juce::Colour c) { fixed = c; hasFixed = true; repaint(); }
 
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
@@ -343,9 +344,16 @@ public:
         gear.closeSubPath();
         gear.addEllipse (c.x - hole, c.y - hole, hole * 2.0f, hole * 2.0f);
         gear.setUsingNonZeroWinding (false);
-        g.setColour (getToggleState() || down ? orange : (over ? orange.brighter (0.2f) : SplishTheme::text));
+        if (hasFixed)
+            g.setColour (down ? fixed.darker (0.3f) : (over || getToggleState() ? fixed.brighter (0.25f) : fixed));
+        else
+            g.setColour (getToggleState() || down ? orange : (over ? orange.brighter (0.2f) : SplishTheme::text));
         g.fillPath (gear);
     }
+
+private:
+    juce::Colour fixed;
+    bool hasFixed = false;
 };
 
 //==============================================================================
@@ -371,7 +379,7 @@ public:
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
         g.setColour (text);
         g.setFont (font (14.0f, true));
-        g.drawText ("SETTINGS", r.removeFromTop (30.0f).reduced (12.0f, 0.0f), juce::Justification::centredLeft);
+        g.drawText (title, r.removeFromTop (30.0f).reduced (12.0f, 0.0f), juce::Justification::centredLeft);
         g.setColour (textDim);
         g.setFont (font (13.0f, false));
         for (const auto& l : labels)
@@ -379,6 +387,7 @@ public:
     }
 
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> labels;
+    juce::String title { "SETTINGS" };
 };
 
 //==============================================================================

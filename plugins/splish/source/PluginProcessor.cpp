@@ -123,6 +123,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout SplishAudioProcessor::create
     toggle (SplishID::Hold, "Hold", false);
     toggle (SplishID::KeyVelocity, "Key Velocity", false);
 
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::DistScatter, 1 }, "Distribution Scatter",
+                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("%")));
+    toggle (SplishID::RetrigOn, "Retrigger Pitch", false);
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::RetrigPulse, 1 }, "Retrigger Hit Length",
+                                                              juce::NormalisableRange<float> (0.1f, 50.0f, 0.01f, 0.4f), 1.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("ms")));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { SplishID::RetrigMaxHz, 1 }, "Retrigger Max Rate",
+                                                              juce::NormalisableRange<float> (50.0f, 8000.0f, 1.0f, 0.4f), 2000.0f,
+                                                              juce::AudioParameterFloatAttributes().withLabel ("Hz")));
+
     return { p.begin(), p.end() };
 }
 
@@ -145,7 +156,10 @@ SplishAudioProcessor::SplishAudioProcessor()
             get (SplishID::Legato), get (SplishID::VelocityDir), get (SplishID::VelocityAmount),
             get (SplishID::VelocityChance), get (SplishID::SynthOn),
             get (SplishID::NoteMin), get (SplishID::NoteMax), get (SplishID::KeyFollow),
-            get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity) };
+            get (SplishID::Retrigger), get (SplishID::Hold), get (SplishID::KeyVelocity),
+            get (SplishID::DistScatter), get (SplishID::RetrigOn), get (SplishID::RetrigPulse), get (SplishID::RetrigMaxHz) };
+    retrigVoices.reserve (512);
+    hits.reserve (1100);
 
     noteEnd.fill (-1);
     if (defaultPresetFile().existsAsFile())
@@ -192,9 +206,12 @@ SplishParams SplishAudioProcessor::snapshotParams() const
     p.velocityChance  = raw.velocityChance->load() / 100.0;
     p.noteMin         = (int) raw.noteMin->load();
     p.noteMax         = juce::jmax (p.noteMin, (int) raw.noteMax->load());
+    p.distributionScatter = raw.distScatter->load() / 100.0;
     {
         const juce::ScopedLock sl (curveLock);
         p.curves = curves;
+        p.chordLane = chordLane;
+        p.arpLane = arpLane;
     }
     return p;
 }
@@ -219,6 +236,40 @@ void SplishAudioProcessor::setCurve (CurveId id, const Curve& c)
         curves[(size_t) id] = c;
     }
     markDirty();
+}
+
+StepLane SplishAudioProcessor::getLane (bool arp) const
+{
+    const juce::ScopedLock sl (curveLock);
+    return arp ? arpLane : chordLane;
+}
+
+void SplishAudioProcessor::setLane (bool arp, const StepLane& l)
+{
+    {
+        const juce::ScopedLock sl (curveLock);
+        auto& lane = arp ? arpLane : chordLane;
+        if (lane == l) return;
+        lane = l;
+    }
+    markDirty();
+}
+
+std::vector<int> SplishAudioProcessor::getPalette (bool arp) const
+{
+    std::vector<int> v;
+    for (const auto& t : juce::StringArray::fromTokens (apvts.state.getProperty (arp ? "arpPalette" : "chordPalette").toString(), ",", ""))
+        if (t.isNotEmpty()) v.push_back (t.getIntValue());
+    if (v.empty())
+        v = arp ? std::vector<int> { 0, 1, 2, 3 } : std::vector<int> { 6, 7, 16, 18 };   // Up..DownUp / Major, Minor, Maj7, Min7
+    return v;
+}
+
+void SplishAudioProcessor::setPalette (bool arp, const std::vector<int>& v)
+{
+    juce::StringArray t;
+    for (int i : v) t.add (juce::String (i));
+    apvts.state.setProperty (arp ? "arpPalette" : "chordPalette", t.joinIntoString (","), nullptr);
 }
 
 std::shared_ptr<const Pattern> SplishAudioProcessor::getLatestPattern() const
@@ -439,12 +490,71 @@ void SplishAudioProcessor::renderSynth (juce::AudioBuffer<float>& buffer, const 
 
 void SplishAudioProcessor::stopAllNotes (juce::MidiBuffer& midi, int offset)
 {
+    retrigVoices.clear();
     for (int p = 0; p < 128; ++p)
         if (noteEnd[(size_t) p] >= 0)
         {
             midi.addEvent (juce::MidiMessage::noteOff (1, p), offset);
             noteEnd[(size_t) p] = -1;
         }
+}
+
+// Retrigger Pitch output: every voice fires short hits on the root key at its
+// note's frequency until the note ends. To stay safe at high pitches and with
+// many notes, a block holds at most kMaxHits hits; above that the hits are
+// thinned evenly (every 2nd, 3rd ...) rather than dropping whole notes.
+void SplishAudioProcessor::renderRetrigger (juce::MidiBuffer& midi, int numSamples)
+{
+    const int key = (int) raw.root->load();
+    const std::int64_t blockEnd = sampleClock + numSamples;
+    auto offAt = [&] (std::int64_t when)
+    {
+        if (retrigKey >= 0)
+            midi.addEvent (juce::MidiMessage::noteOff (1, retrigKey), (int) juce::jlimit ((std::int64_t) 0, (std::int64_t) numSamples - 1, when - sampleClock));
+        retrigKey = -1;
+        retrigOffAt = -1;
+    };
+
+    if (! retrigVoices.empty())
+    {
+        constexpr int kMaxHits = 1024;
+        long total = 0;
+        for (const auto& v : retrigVoices)
+        {
+            const double stop = (double) juce::jmin (v.end, blockEnd);
+            if (stop > v.next)
+                total += (long) std::ceil ((stop - v.next) / v.periodSamples);
+        }
+        const long thin = juce::jmax (1L, (total + kMaxHits - 1) / kMaxHits);
+
+        hits.clear();
+        long counter = 0;
+        for (auto& v : retrigVoices)
+        {
+            const double stop = (double) juce::jmin (v.end, blockEnd);
+            for (; v.next < stop; v.next += v.periodSamples)
+                if (counter++ % thin == 0 && hits.size() < hits.capacity())
+                    hits.push_back ({ (int) ((std::int64_t) v.next - sampleClock), v.velocity, v.periodSamples });
+        }
+        std::sort (hits.begin(), hits.end(), [] (const Hit& x, const Hit& y) { return x.offset < y.offset; });
+
+        const double pulse = raw.retrigPulse->load() * 0.001 * sampleRate;
+        for (const auto& h : hits)
+        {
+            const int at = juce::jlimit (0, numSamples - 1, h.offset);
+            if (retrigKey >= 0)
+                offAt (juce::jmin (retrigOffAt, sampleClock + at));   // end the previous hit first
+            midi.addEvent (juce::MidiMessage::noteOn (1, key, (juce::uint8) juce::jlimit (1, 127, h.velocity)), at);
+            retrigKey = key;
+            retrigOffAt = sampleClock + at + juce::jmax ((std::int64_t) 1, (std::int64_t) juce::jmin (pulse, h.period * 0.9));
+        }
+        retrigVoices.erase (std::remove_if (retrigVoices.begin(), retrigVoices.end(),
+                                            [] (const RetrigVoice& v) { return v.next >= (double) v.end; }),
+                            retrigVoices.end());
+    }
+
+    if (retrigKey >= 0 && (retrigOffAt < blockEnd || ! wasRunning))
+        offAt (juce::jmin (retrigOffAt, blockEnd - 1));
 }
 
 void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -561,6 +671,7 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             stopAllNotes (midi, 0);
         wasRunning = false;
         lastModWheel = -1;
+        retrigVoices.clear();
         playhead = -1.0;
     }
     else if (playing != nullptr && ! playing->notes.empty())
@@ -600,6 +711,8 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
         double a = std::fmod (startU, L);
         if (a < 0.0) a += L;
+        const bool retrigOn = raw.retrigOn->load() > 0.5f;
+        const double maxHz = juce::jmax (1.0f, raw.retrigMaxHz->load());
 
         // mod wheel curve: CC1 whenever its value changes (once per block)
         if (const int mw = playing->modWheelAt (a / L); mw >= 0 && mw != lastModWheel)
@@ -624,6 +737,23 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 int vel = it->velocity;
                 if (keyVel)
                     vel = juce::jmax (1, vel * currentKeyVelocity / 127);
+                if (retrigOn)
+                {
+                    // Retrigger Pitch: the note becomes a train of hits at its frequency
+                    double hz = 440.0 * std::pow (2.0, (pitch - 69) / 12.0);
+                    while (hz > maxHz && hz > 1.0)
+                        hz *= 0.5;   // above the cap: fold down by octaves
+                    if (retrigVoices.size() < retrigVoices.capacity())
+                    {
+                        RetrigVoice v;
+                        v.periodSamples = sampleRate / hz;
+                        v.next = (double) (sampleClock + off);
+                        v.end = sampleClock + off + juce::jmax ((std::int64_t) 1, (std::int64_t) (it->length * samplesPerUnit));
+                        v.velocity = vel;
+                        retrigVoices.push_back (v);
+                    }
+                    continue;
+                }
                 auto& end = noteEnd[(size_t) pitch];
                 if (end >= 0)
                     midi.addEvent (juce::MidiMessage::noteOff (1, pitch),
@@ -638,6 +768,8 @@ void SplishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
         playhead = a / L;
     }
+
+    renderRetrigger (midi, numSamples);
 
     // note-offs due in this block
     for (int p = 0; p < 128; ++p)
@@ -676,6 +808,17 @@ void SplishAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
             cs.appendChild (c, nullptr);
         }
     }
+    {
+        const juce::ScopedLock sl (curveLock);
+        auto laneText = [] (const StepLane& l)
+        {
+            juce::StringArray parts;
+            for (const auto& st : l.steps) parts.add (juce::String (st.x, 9) + "," + juce::String (st.id));
+            return parts.joinIntoString (";");
+        };
+        state.setProperty ("chordLane", laneText (chordLane), nullptr);
+        state.setProperty ("arpLane", laneText (arpLane), nullptr);
+    }
     state.appendChild (cs, nullptr);
     state.setProperty (kVersionProp, kStateVersion, nullptr);
     if (auto xml = state.createXml())
@@ -710,6 +853,21 @@ void SplishAudioProcessor::setStateInformation (const void* data, int size)
                 n.y = juce::jmin (1.0, n.y * 2.0);
             curves[(size_t) Velocity] = SplishParams::defaultCurves()[(size_t) Velocity];
         }
+    }
+    {
+        auto parseLane = [] (const juce::String& text)
+        {
+            StepLane l;
+            for (const auto& part : juce::StringArray::fromTokens (text, ";", ""))
+            {
+                auto v = juce::StringArray::fromTokens (part, ",", "");
+                if (v.size() == 2) l.steps.push_back ({ juce::jlimit (0.0, 1.0, v[0].getDoubleValue()), v[1].getIntValue() });
+            }
+            return l;
+        };
+        const juce::ScopedLock sl (curveLock);
+        chordLane = parseLane (state.getProperty ("chordLane").toString());
+        arpLane = parseLane (state.getProperty ("arpLane").toString());
     }
     state.removeChild (cs, nullptr);
     apvts.replaceState (state);

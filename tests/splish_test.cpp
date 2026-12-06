@@ -343,6 +343,47 @@ static void testModWheel()
     CHECK (std::abs (pat.modWheelAt (0.5) - 64) <= 1);
 }
 
+static void testDistributionScatter()
+{
+    SplishParams p;
+    p.noteCount = 64;
+    const auto plain = gen (p);
+    p.distributionScatter = 1.0;
+    const auto sc = gen (p);
+    CHECK (sc.notes.size() == plain.notes.size());
+    bool moved = false;
+    for (size_t i = 0; i < sc.notes.size(); ++i)
+    {
+        moved = moved || ! near (sc.notes[i].start, plain.notes[i].start);
+        if (i + 1 < sc.notes.size())   // never cross or overlap the next note
+            CHECK (sc.notes[i].start + sc.notes[i].length <= sc.notes[i + 1].start + 1e-9);
+    }
+    CHECK (moved);
+}
+
+static void testLanes()
+{
+    StepLane l;
+    CHECK (l.at (0.5) == -1);
+    l.paint (0.25, 0.5, 3);
+    CHECK (l.at (0.1) == -1 && l.at (0.3) == 3 && l.at (0.5) == -1);
+    l.paint (0.5, 1.0, 7);
+    CHECK (l.at (0.75) == 7);
+    l.paint (0.0, 1.0, -1);
+    CHECK (l.steps.empty());
+
+    SplishParams p;
+    p.noteCount = 8;
+    p.arpEnabled = true;
+    p.chordIndex = 6;                       // 1-3-5
+    p.arpType = ArpType::Chord;
+    p.chordLane.paint (0.5, 1.0, 4);        // second half: 1-5
+    const auto pat = gen (p);
+    int first = 0, second = 0;
+    for (const auto& n : pat.notes) (n.start < 8.0 ? first : second)++;
+    CHECK (first == 4 * 3 && second == 4 * 2);
+}
+
 static void testCurve()
 {
     Curve c;
@@ -413,6 +454,8 @@ int main()
     testOverlapAndLength();
     testCurve();
     testModWheel();
+    testDistributionScatter();
+    testLanes();
     testDeterminism();
     std::printf (failures == 0 ? "splish_test: all passed\n" : "splish_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

@@ -32,6 +32,17 @@ public:
 
     static constexpr int columns = 3, visibleRows = 3, headingH = 30;
 
+    // Multi-select mode: clicks toggle a highlight instead of picking and closing.
+    void setMultiSelect (std::vector<bool> marked, std::function<void (int, bool)> onToggle)
+    {
+        grid.multi = true;
+        grid.marked = std::move (marked);
+        grid.marked.resize (grid.items.size(), false);
+        toggle = std::move (onToggle);
+        grid.selected = -1;
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
         using namespace SplishTheme;
@@ -89,7 +100,7 @@ private:
             for (int i = 0; i < (int) items.size(); ++i)
             {
                 auto c = cell (i).toFloat().reduced (3.0f);
-                const bool sel = i == selected, over = i == hover;
+                const bool sel = i == selected || (multi && marked[(size_t) i]), over = i == hover;
                 g.setColour (sel ? orange.withAlpha (0.16f) : (over ? panelHi.brighter (0.05f) : panelHi));
                 g.fillRoundedRectangle (c, 3.0f);
                 g.setColour (sel ? orange : line);
@@ -115,19 +126,31 @@ private:
         void mouseUp (const juce::MouseEvent& e) override
         {
             const int i = indexAt (e.getPosition());
-            if (i >= 0 && e.mouseWasClicked() && owner.pick)
+            if (i < 0 || ! e.mouseWasClicked())
+                return;
+            if (multi)
+            {
+                marked[(size_t) i] = ! marked[(size_t) i];
+                if (owner.toggle) owner.toggle (i, marked[(size_t) i]);
+                repaint();
+                return;
+            }
+            if (owner.pick)
                 owner.pick (i);   // the owner closes the browser
         }
 
         BrowserPopup& owner;
         std::vector<Item> items;
         int selected = -1, hover = -1, cellH = 60;
+        bool multi = false;
+        std::vector<bool> marked;
     };
 
     juce::String heading;
     juce::Viewport view;
     Grid grid;
     std::function<void (int)> pick;
+    std::function<void (int, bool)> toggle;
 };
 
 //==============================================================================
@@ -139,6 +162,9 @@ public:
     std::function<std::vector<BrowserPopup::Item>()> makeItems;
     std::function<void (int)> onPick;
     juce::String title;
+    // multi-select: highlight several, the browser stays open
+    std::function<std::vector<bool>()> getMarked;
+    std::function<void (int, bool)> onToggle;
     juce::Point<int> popupSize { 620, 330 };
 
     void setSelected (int index, const juce::String& shownText) { selected = index; shown = shownText; repaint(); }
@@ -188,6 +214,8 @@ public:
             if (onPick) onPick (i);
             close();
         });
+        if (getMarked)
+            popup->setMultiSelect (getMarked(), onToggle);
         const auto me = top->getLocalArea (this, getLocalBounds());
         auto r = juce::Rectangle<int> (popupSize.x, popupSize.y).withCentre (me.getCentre());
         r.setY (me.getY() - popupSize.y - 2);

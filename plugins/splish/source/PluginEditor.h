@@ -13,6 +13,7 @@
 #include "DragButton.h"
 #include "Widgets.h"
 #include "Browser.h"
+#include "LaneEditor.h"
 
 //==============================================================================
 // Layout:
@@ -50,6 +51,9 @@ private:
     void applyStyle (int style);       // Settings > Visual style
     void applyAccents();               // re-reads the palette into per-control colours
     void toggleSettings();
+    void selectLane (int lane);        // 0 = chords, 1 = arp; -1 = back to curves
+    void refreshLaneRows();
+    bool laneActive() const { return activeLane >= 0; }
     void loadPresetFromFile();
 
     juce::TextButton& makeToggle (const juce::String& buttonText, juce::Colour accent);
@@ -98,6 +102,19 @@ private:
     juce::ComboBox scaleBox, gridBox;
     BrowserButton chordBrowser, arpBrowser;
     FitButton fitBtn;
+
+    // experimental Chords / Arp lanes
+    LaneEditor laneEditor { timeline };
+    std::array<juce::TextButton*, 2> laneTabs {};
+    int activeLane = -1;
+    BrowserButton laneBrowser;
+    ValueField distScatter { "Scatter" };
+
+    // Retrigger Pitch (top bar) and its settings
+    juce::TextButton* retrigPitchBtn {};
+    CogButton retrigCog;
+    SettingsPanel retrigPanel;
+    ValueField retrigPulse { "Hit length" }, retrigMax { "Max rate" };
 
     // settings (cog, top right)
     CogButton cog;

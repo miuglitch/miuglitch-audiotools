@@ -47,6 +47,22 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   max notes (safety limit, default 10,000), Key Velocity.
 - **Mod Wheel** curve tab: sends CC1 across the clip while playing (once the
   curve is edited; untouched it sends nothing), and is written into dragged clips.
+- **Distribution scatter** (distribution tab): moves each note's start at
+  random, up to halfway to its neighbours at 100%, so notes never cross or
+  overlap. Applied before note length, so gaps are still possible.
+- **Chords / Arp tabs** (experimental, need ARP on): stepped lanes that
+  change the chord or arp pattern over time. The CHORDS... / ARP PATTERNS...
+  button picks which ones the lane shows (click to highlight, again to
+  remove); programmed steps keep their chord even if it is removed from the
+  list. Grid X and Snap apply. Right-click / Alt-drag clears a range.
+- **Retrigger Pitch** (top bar, red): instead of each note, Splish plays the
+  root key over and over at the note's frequency (A at 440 Hz = 440 hits a
+  second) for as long as the note lasts, for pitched drums or granular
+  sampling. The red cog sets the hit length (default 1 ms, never more than 90%
+  of the gap between hits) and the max rate (default 2,000 Hz; higher notes
+  drop by octaves). A block never holds more than 1,024 hits; above that the
+  hits are thinned evenly, so dense patterns can't flood the host. Dragged
+  clips still contain the plain notes.
 - **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets. The
   preset list has "Set current as default" pinned at the bottom; that is saved
   as Documents/MIUGLITCH/Splish/Default.splish and loaded by new instances.
@@ -84,8 +100,10 @@ Serum LFO's smooth. The editor shares the piano roll's zoom; the piano roll's
 grid menu (its top-left corner) picks Auto or a fixed division, including triplets.
 
 Piano roll: drag the ruler up/down to zoom, left/right to scroll, double-click
-the ruler to fit. Ctrl + wheel zooms, wheel scrolls. On a trackpad, sideways swipes scroll time
-and up/down swipes scroll pitch. Drag up/down on the keys
+the ruler to fit. The mouse wheel zooms (over the keys: zooms pitch), Shift + wheel scrolls.
+On a trackpad, sideways swipes scroll time and up/down swipes scroll pitch;
+Ctrl + swipe zooms. The square button next to the grid menu zooms to fit.
+TRIP / DOTS add triplet / dotted lines on top of the straight grid. Drag up/down on the keys
 to zoom vertically, wheel over the keys scrolls pitch, double-click the keys
 to fit. Middle-mouse drag pans (piano roll and curve editor). The velocity tab
 shows the notes' velocities on the same scale as the curve.
