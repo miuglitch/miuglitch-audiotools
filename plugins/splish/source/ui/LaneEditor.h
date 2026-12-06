@@ -17,7 +17,8 @@
 //   drag a step              move it (in time, or to another row)
 //   click a step             delete it
 //   drag a step's end        lengthen / shorten it (it wins over its neighbours)
-//   right-click / Alt-drag   clear to the grid
+//   right-click              clear to the grid
+//   Alt (while dragging)     snap off (or on, if Snap is off)
 //==============================================================================
 class LaneEditor : public juce::Component,
                    public juce::TooltipClient
@@ -66,7 +67,7 @@ private:
     // a drawn step under the mouse, and which part of it
     struct StepHit { enum Part { None, Body, Left, Right } part = None; double x0 = 0.0, x1 = 0.0; int id = -1; };
     StepHit hitStep (juce::Point<float>) const;
-    double snapX (double x) const;
+    double snapX (double x, bool snapNow) const;
     void setLaneFromBefore (double x0, double x1, int id);
 
     Timeline& timeline;

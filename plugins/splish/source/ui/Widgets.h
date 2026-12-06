@@ -226,16 +226,21 @@ private:
 
 //==============================================================================
 // Preset picker: a button showing the preset name. Clicking it opens a list
-// that scrolls, with "Set current as default" pinned below it.
+// that scrolls: "Default preset" first, then the presets (white), then an
+// orange divider and two orange text actions: "Set current as default" and
+// "Select preset folder...".
 class PresetPicker : public juce::Component,
                      public juce::SettableTooltipClient
 {
 public:
-    PresetPicker() { setTooltip ("Pick a preset. \"Set current as default\" is what new instances start with"); }
+    PresetPicker() { setTooltip ("Pick a preset. \"Default preset\" is what new instances start with"); }
+
+    static juce::String defaultName() { return "Default preset"; }
 
     std::function<juce::StringArray()> getNames;
-    std::function<void (const juce::String&)> onPick;
+    std::function<void (const juce::String&)> onPick;   // defaultName() for the default
     std::function<void()> onSetDefault;
+    std::function<void()> onSelectFolder;
 
     void setText (const juce::String& t) { name = t; repaint(); }
 
@@ -282,36 +287,64 @@ public:
     }
 
 private:
+    // orange text that acts like a button, no frame
+    class TextAction : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        explicit TextAction (juce::String t) : label (std::move (t)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+        std::function<void()> onClick;
+        void paint (juce::Graphics& g) override
+        {
+            using namespace SplishTheme;
+            if (isMouseOver()) { g.setColour (orange.withAlpha (0.12f)); g.fillRect (getLocalBounds()); }
+            g.setColour (isMouseOver() ? orange.brighter (0.2f) : orange);
+            g.setFont (font (14.0f, true));
+            g.drawText (label, getLocalBounds().withTrimmedLeft (10), juce::Justification::centredLeft);
+        }
+        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override { repaint(); }
+        void mouseUp (const juce::MouseEvent& e) override { if (contains (e.getPosition()) && onClick) onClick(); }
+    private:
+        juce::String label;
+    };
+
     class Popup : public juce::Component, private juce::ListBoxModel
     {
     public:
         Popup (PresetPicker& o, juce::StringArray n) : owner (o), names (std::move (n))
         {
+            names.insert (0, defaultName());
             setWantsKeyboardFocus (false);
             list.setModel (this);
             list.setRowHeight (24);
             list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
             list.setOutlineThickness (0);
             addAndMakeVisible (list);
-            addAndMakeVisible (setDefault);
-            setDefault.setColour (juce::TextButton::textColourOffId, SplishTheme::orange);
+            for (auto* a : { &setDefault, &selectFolder })
+                addAndMakeVisible (*a);
             setDefault.onClick = [this] { if (owner.onSetDefault) owner.onSetDefault(); owner.close(); };
-            setDefault.setTooltip ("Save the current settings as the default for new instances");
+            setDefault.setTooltip ("Save the current settings as the Default preset, which new instances start with");
+            selectFolder.onClick = [this] { owner.close(); if (owner.onSelectFolder) owner.onSelectFolder(); };
+            selectFolder.setTooltip ("Choose the folder your presets are saved in and loaded from");
             setAlwaysOnTop (true);
         }
 
-        int getNumRows() override { return names.isEmpty() ? 1 : names.size(); }
+        int getNumRows() override { return names.size(); }
         void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
         {
             using namespace SplishTheme;
             if (selected) { g.setColour (panelHi.brighter (0.1f)); g.fillRect (0, 0, w, h); }
             g.setFont (font (14.0f, true));
-            g.setColour (names.isEmpty() ? textDim : (names[row] == owner.name ? orange : text));
-            g.drawText (names.isEmpty() ? juce::String ("No presets yet") : names[row], 10, 0, w - 14, h, juce::Justification::centredLeft);
+            g.setColour (names[row] == owner.name ? orange : text);
+            g.drawText (names[row], 10, 0, w - 14, h, juce::Justification::centredLeft);
+            if (row == 0 && names.size() > 1)
+            {
+                g.setColour (line);
+                g.drawHorizontalLine (h - 1, 6.0f, (float) w - 6.0f);
+            }
         }
         void listBoxItemClicked (int row, const juce::MouseEvent&) override
         {
-            if (names.isEmpty()) return;
             const auto n = names[row];
             owner.name = n;
             if (owner.onPick) owner.onPick (n);
@@ -324,17 +357,19 @@ private:
             auto r = getLocalBounds().toFloat();
             g.setColour (panel);
             g.fillRoundedRectangle (r, 3.0f);
-            g.setColour (line);
-            g.drawHorizontalLine (footerTop(), 1.0f, (float) getWidth() - 1.0f);
             g.setColour (orange.withAlpha (0.8f));
+            g.drawHorizontalLine (footerTop(), 6.0f, (float) getWidth() - 6.0f);
             g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
         }
 
-        int footerTop() const { return getHeight() - 36; }
+        static constexpr int kFooter = 2 * 26 + 6;
+        int footerTop() const { return getHeight() - kFooter; }
         void resized() override
         {
             auto r = getLocalBounds().reduced (1);
-            setDefault.setBounds (r.removeFromBottom (34).reduced (6, 4));
+            auto f = r.removeFromBottom (kFooter - 1).withTrimmedTop (3);
+            setDefault.setBounds (f.removeFromTop (26));
+            selectFolder.setBounds (f.removeFromTop (26));
             list.setBounds (r.withTrimmedBottom (1));
         }
 
@@ -342,17 +377,18 @@ private:
         PresetPicker& owner;
         juce::StringArray names;
         juce::ListBox list;
-        juce::TextButton setDefault { "SET CURRENT AS DEFAULT" };
+        TextAction setDefault { "Set current as default" }, selectFolder { "Select preset folder..." };
     };
 
     void open()
     {
         auto* top = getTopLevelComponent();
         if (top == nullptr || top == this) return;
-        popup = std::make_unique<Popup> (*this, getNames ? getNames() : juce::StringArray());
-        const int rows = juce::jlimit (1, 12, juce::jmax (1, getNames ? getNames().size() : 0));
+        const auto names = getNames ? getNames() : juce::StringArray();
+        popup = std::make_unique<Popup> (*this, names);
+        const int rows = juce::jlimit (1, 12, names.size() + 1);
         const auto me = top->getLocalArea (this, getLocalBounds());
-        popup->setBounds (me.getX(), me.getBottom() + 2, juce::jmax (getWidth(), 240), rows * 24 + 2 + 36);
+        popup->setBounds (me.getX(), me.getBottom() + 2, juce::jmax (getWidth(), 240), rows * 24 + 2 + Popup::kFooter);
         top->addAndMakeVisible (*popup);
         repaint();
     }

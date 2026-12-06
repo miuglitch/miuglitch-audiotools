@@ -74,12 +74,20 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     pianoRoll.onDragOut = [this] { dragClipOut(); };
 
     // ---- length
+    // one switch: SYNC / FREE / MANUAL. Manual keeps the last length mode's
+    // length; switching Sync <-> Free keeps the clip length (converted at the
+    // host tempo, then snapped)
     syncBtn = &makeToggle ("SYNC", orange);
-    timeBtn = &makeToggle ("TIME", orange);
-    bindChoiceButtons ({ syncBtn, timeBtn }, SplishID::LengthMode);
-    // switching keeps the clip length: convert at the host tempo, then snap
-    syncBtn->onClick = [this] { switchLengthMode (false); };
-    timeBtn->onClick = [this] { switchLengthMode (true); };
+    timeBtn = &makeToggle ("FREE", orange);
+    for (auto* b : { syncBtn, timeBtn })
+        b->setClickingTogglesState (false);
+    syncBtn->onClick = [this] { setManual (false); switchLengthMode (false); updateVisibility(); };
+    timeBtn->onClick = [this] { setManual (false); switchLengthMode (true); updateVisibility(); };
+    for (const auto* id : { &SplishID::LengthMode, &SplishID::LengthManual })
+    {
+        auto att = std::make_unique<juce::ParameterAttachment> (*proc.apvts.getParameter (*id), [this] (float) { updateVisibility(); });
+        paramAttachments.push_back (std::move (att));
+    }
 
     addAndMakeVisible (dragMidi);
     dragMidi.onDragOut = [this] { dragClipOut(); };
@@ -121,8 +129,8 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     };
     // Manual: a Scan knob becomes the playhead (automatable)
     manualBtn = &makeToggle ("MANUAL", orange);
-    bindToggle (*manualBtn, SplishID::LengthManual);
-    manualBtn->onClick = [this] { updateVisibility(); };
+    manualBtn->setClickingTogglesState (false);
+    manualBtn->onClick = [this] { setManual (true); updateVisibility(); };
     manualBtn->setTooltip ("Manual: scan through the clip with the Scan knob instead of the transport");
     addChildComponent (scanKnob);
     scanKnob.setColour (juce::Slider::rotarySliderFillColourId, orange);
@@ -306,11 +314,26 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     };
     presetPicker.onPick = [this] (const juce::String& name)
     {
+        if (name == PresetPicker::defaultName())
+        {
+            proc.loadDefaultPreset();
+            return;
+        }
         const auto file = SplishAudioProcessor::presetFolder().getChildFile (name + ".splish");
         if (file.existsAsFile())
             proc.loadPreset (file);
     };
     presetPicker.onSetDefault = [this] { proc.saveAsDefault(); };
+    presetPicker.onSelectFolder = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Select preset folder", SplishAudioProcessor::presetFolder());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [] (const juce::FileChooser& fc)
+                              {
+                                  if (fc.getResult().isDirectory())
+                                      SplishAudioProcessor::setPresetFolder (fc.getResult());
+                              });
+    };
     saveBtn = &makeToggle ("SAVE", orange);
     loadBtn = &makeToggle ("LOAD", orange);
     saveBtn->setClickingTogglesState (false);
@@ -362,6 +385,15 @@ SplishAudioProcessorEditor::SplishAudioProcessorEditor (SplishAudioProcessor& p)
     tooltipsBtn->setToggleState (SplishAudioProcessor::getGlobalSetting ("tooltips", 1) != 0, juce::dontSendNotification);
     tooltipsBtn->onClick = [this] { SplishAudioProcessor::setGlobalSetting ("tooltips", tooltipsBtn->getToggleState() ? 1 : 0); };
     tooltipsBtn->setTooltip ("Show hints in the lower right for whatever is under the mouse");
+    resetDefaultBtn = &makeToggle ("RESET TO DEFAULT", orange);
+    resetDefaultBtn->setClickingTogglesState (false);
+    settingsPanel.addAndMakeVisible (*resetDefaultBtn);
+    resetDefaultBtn->onClick = [this]
+    {
+        proc.resetDefaultToFactory();
+        presetPicker.setText (PresetPicker::defaultName());
+    };
+    resetDefaultBtn->setTooltip ("Put the factory settings back as the Default preset and load them (the old default is kept as Default.splish.bak)");
     styleBox.addItemList (SplishTheme::styleNames(), 1);
     styleBox.setSelectedItemIndex (SplishAudioProcessor::getGlobalSetting ("style", 0), juce::dontSendNotification);
     styleBox.onChange = [this]
@@ -858,12 +890,20 @@ void SplishAudioProcessorEditor::updateNodeFields()
 
 void SplishAudioProcessorEditor::updateVisibility()
 {
-    if (syncBtn == nullptr || timeBtn == nullptr)
+    if (syncBtn == nullptr || timeBtn == nullptr || manualBtn == nullptr)
         return;
-    const bool sync = syncBtn->getToggleState();
+    const bool sync = proc.apvts.getRawParameterValue (SplishID::LengthMode)->load() < 0.5f;
     syncLength.setVisible (sync);
     timeLength.setVisible (! sync);
-    scanKnob.setVisible (manualBtn != nullptr && manualBtn->getToggleState());
+    {
+        const bool manual = proc.apvts.getRawParameterValue (SplishID::LengthManual)->load() > 0.5f;
+        manualBtn->setToggleState (manual, juce::dontSendNotification);
+        syncBtn->setToggleState (! manual && sync, juce::dontSendNotification);
+        timeBtn->setToggleState (! manual && ! sync, juce::dontSendNotification);
+        scanKnob.setVisible (true);
+        scanKnob.setEnabled (manual);
+        scanKnob.setAlpha (manual ? 1.0f : 0.35f);
+    }
     if (tripBtn != nullptr) tripBtn->setVisible (sync);
     if (dotBtn != nullptr) dotBtn->setVisible (sync);
 
@@ -900,9 +940,6 @@ void SplishAudioProcessorEditor::updateVisibility()
     }
     laneBrowser.setVisible (laneActive());
     laneDice.setVisible (laneActive());
-    // zoom-to-fit on the editors, top-left of the plot (past the lane names)
-    editFitBtn.setBounds (editorArea.getX() + (laneActive() ? 136 : 6), editorArea.getY() + 18, 26, 26);
-    editFitBtn.toFront (false);
     if (lockChordsBtn != nullptr) lockChordsBtn->setVisible (! laneActive() && curveEditor.getActive() == Scatter);
 }
 
@@ -1130,6 +1167,16 @@ void SplishAudioProcessorEditor::updateHistoryButtons()
     redoBtn.setEnabled (laneActive() ? laneEditor.canRedo() : curveEditor.canRedo());
 }
 
+void SplishAudioProcessorEditor::setManual (bool on)
+{
+    if (auto* prm = proc.apvts.getParameter (SplishID::LengthManual); prm != nullptr && (prm->getValue() > 0.5f) != on)
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (on ? 1.0f : 0.0f);
+        prm->endChangeGesture();
+    }
+}
+
 void SplishAudioProcessorEditor::switchLengthMode (bool toTime)
 {
     auto* mode = proc.apvts.getParameter (SplishID::LengthMode);
@@ -1327,7 +1374,7 @@ void SplishAudioProcessorEditor::resized()
     {
         // settings panel under the cog
         const int w = 300, rowH = 40;
-        settingsPanel.setBounds (juce::Rectangle<int> (w, 30 + 4 * rowH + 24)
+        settingsPanel.setBounds (juce::Rectangle<int> (w, 30 + 5 * rowH + 24)
                                      .withPosition (cog.getRight() - w + 6, topBar.getBottom() - 4));
         auto sp = settingsPanel.getLocalBounds().reduced (18).withTrimmedTop (24);
         settingsPanel.labels.clear();
@@ -1341,6 +1388,7 @@ void SplishAudioProcessorEditor::resized()
         addRow ("Max notes", maxNotes);
         addRow ("MIDI in", *keyVelBtn);
         addRow ("Hints", *tooltipsBtn);
+        addRow ("Default preset", *resetDefaultBtn);
     }
 
     {
@@ -1362,7 +1410,7 @@ void SplishAudioProcessorEditor::resized()
     controlsPanel = bottom.removeFromLeft (juce::jlimit (460, 600, (int) (getWidth() * 0.36)));
     bottom.removeFromLeft (8);
     curvePanel = bottom;
-    hintBar.setBounds (hintStrip.withLeft (curvePanel.getX()).reduced (2, 0));
+    hintBar.setBounds (hintStrip.withLeft (curvePanel.getX()).reduced (2, 0).withTrimmedRight (26));   // clear of the resize handle
 
     // controls
     {
@@ -1429,7 +1477,9 @@ void SplishAudioProcessorEditor::resized()
         auto tools = c.removeFromTop (30);
         overlay.setBounds (tools.removeFromRight (120));
         resetBtn->setBounds (tools.removeFromLeft (70).reduced (0, 3));
-        tools.removeFromLeft (12);
+        tools.removeFromLeft (4);
+        editFitBtn.setBounds (tools.removeFromLeft (30).reduced (2, 2));
+        tools.removeFromLeft (8);
         gridX.setBounds (tools.removeFromLeft (92));
         tools.removeFromLeft (6);
         gridY.setBounds (tools.removeFromLeft (92));
@@ -1458,7 +1508,6 @@ void SplishAudioProcessorEditor::resized()
         curveEditor.setBounds (c);
         laneEditor.setBounds (c);
         editorArea = c;
-        editFitBtn.setBounds (editorArea.getX() + (laneActive() ? 136 : 6), editorArea.getY() + 18, 26, 26);
 
         nodePos.setBounds (fieldRow.removeFromLeft (150));
         fieldRow.removeFromLeft (8);

@@ -197,9 +197,9 @@ LaneEditor::StepHit LaneEditor::hitStep (juce::Point<float> pos) const
     return {};
 }
 
-double LaneEditor::snapX (double x) const
+double LaneEditor::snapX (double x, bool snapNow) const
 {
-    return snap ? std::round (x * gridX) / gridX : x;
+    return snapNow ? std::round (x * gridX) / gridX : x;
 }
 
 // the lane as it was when the drag began, with the grabbed step replaced by [x0, x1) = id
@@ -236,7 +236,7 @@ void LaneEditor::mouseDown (const juce::MouseEvent& e)
         return;
     if (e.position.x < plotArea().getX())
         return;   // the name column
-    if (! e.mods.isPopupMenu() && ! e.mods.isAltDown())
+    if (! e.mods.isPopupMenu())
         if (const auto h = hitStep (e.position); h.part != StepHit::None)
         {
             // grab a drawn step: move, trim, or (click without moving) delete it
@@ -252,7 +252,7 @@ void LaneEditor::mouseDown (const juce::MouseEvent& e)
     const int r = rowAt (e.position.y);
     if (r < 0 && ! e.mods.isPopupMenu())
         return;
-    paintId = (e.mods.isPopupMenu() || e.mods.isAltDown()) ? -1 : rows[(size_t) r];
+    paintId = e.mods.isPopupMenu() ? -1 : rows[(size_t) r];
     before = lane;
     pushUndo();
     painting = true;
@@ -275,18 +275,19 @@ void LaneEditor::mouseDrag (const juce::MouseEvent& e)
         if (! grabMoved)
             return;
         const double x = screenToX (e.position.x);
-        const double minLen = snap ? 1.0 / gridX : 0.005;
+        const bool sn = snap != e.mods.isAltDown();   // Alt: snap off for this drag (or on, if Snap is off)
+        const double minLen = sn ? 1.0 / gridX : 0.005;
         if (grabbed.part == StepHit::Body)
         {
             const double len = grabbed.x1 - grabbed.x0;
-            const double nx0 = juce::jlimit (0.0, juce::jmax (0.0, 1.0 - len), snapX (grabbed.x0 + (x - grabX)));
+            const double nx0 = juce::jlimit (0.0, juce::jmax (0.0, 1.0 - len), snapX (grabbed.x0 + (x - grabX), sn));
             const int r = rowAt (e.position.y);
             setLaneFromBefore (nx0, nx0 + len, r >= 0 ? rows[(size_t) r] : grabbed.id);
         }
         else if (grabbed.part == StepHit::Left)
-            setLaneFromBefore (juce::jlimit (0.0, grabbed.x1 - minLen, snapX (x)), grabbed.x1, grabbed.id);
+            setLaneFromBefore (juce::jlimit (0.0, grabbed.x1 - minLen, snapX (x, sn)), grabbed.x1, grabbed.id);
         else
-            setLaneFromBefore (grabbed.x0, juce::jlimit (grabbed.x0 + minLen, 1.0, snapX (x)), grabbed.id);
+            setLaneFromBefore (grabbed.x0, juce::jlimit (grabbed.x0 + minLen, 1.0, snapX (x, sn)), grabbed.id);
         return;
     }
     if (! painting)
@@ -294,7 +295,7 @@ void LaneEditor::mouseDrag (const juce::MouseEvent& e)
     const double x = screenToX (e.position.x);
     double lo = juce::jmin (anchorX, x), hi = juce::jmax (anchorX, x);
     const double cell = 1.0 / gridX;
-    if (snap)
+    if (snap != e.mods.isAltDown())   // Alt: the other way round for this drag
     {
         lo = std::floor (lo / cell + 1e-9) * cell;
         hi = (std::floor (hi / cell + 1e-9) + 1.0) * cell;
@@ -400,7 +401,7 @@ void LaneEditor::randomise()
 
 juce::String LaneEditor::getTooltip()
 {
-    return "Experimental. Click or drag in a row to set it over time (Chords need CHORD on, Arp needs ARP on). Empty steps play single notes / no arp. Right-click or Alt-drag clears back to the main setting";
+    return "Experimental. Click or drag in a row to set it over time. With the tab light on the lane decides every step: empty steps play single notes / no arp. Drag a step to move it, click it to delete it, drag its ends to resize. Alt: snap off. Right-click erases to the grid";
 }
 
 void LaneEditor::setPlayhead (double clipFraction)

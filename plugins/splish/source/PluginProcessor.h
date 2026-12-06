@@ -117,7 +117,9 @@ public:
 
     float getOverlayOpacity() const;
     void setOverlayOpacity (float);
-    static juce::File presetFolder();
+    static juce::File splishFolder();               // Documents/MIUGLITCH/Splish
+    static juce::File presetFolder();               // the user's choice, else splishFolder()/Presets
+    static void setPresetFolder (const juce::File&);
     bool savePreset (const juce::File&);
     bool loadPreset (const juce::File&);
 
@@ -139,9 +141,17 @@ public:
     // Settings shared by all instances (Documents/MIUGLITCH/Splish/Settings.xml)
     static int getGlobalSetting (const juce::String& key, int fallback);
     static void setGlobalSetting (const juce::String& key, int value);
+    static juce::String getGlobalString (const juce::String& key);
+    static void setGlobalString (const juce::String& key, const juce::String& value);
     bool saveAsDefault() { return savePreset (defaultPresetFile()); }
+    // "Default preset" in the list: the saved default, else the factory settings
+    void loadDefaultPreset();
+    // Settings > Reset to default: the factory settings (built in, never lost)
+    // become the default again, and are loaded
+    void resetDefaultToFactory();
 
 private:
+    juce::MemoryBlock factoryState;   // the state before any default was loaded
     void parameterChanged (const juce::String&, float) override { markDirty(); }
     void markDirty() { ++paramsVersion; notify(); }
     void run() override;

@@ -86,10 +86,11 @@ private:
     std::unique_ptr<juce::SliderParameterAttachment> scanAttachment;
     std::array<TabLight, Splish::NumCurves + 2> tabLights;   // curve tabs, then Chords / Arp
     void refreshTabLights();
+    void setManual (bool on);
     static constexpr int kLaneTab0 = SplishAudioProcessor::kChordTab;
     ArpPreview arpPreview;
     // key follow
-    juce::TextButton *kfOff {}, *kfOn {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {};
+    juce::TextButton *kfOff {}, *kfOn {}, *retrigBtn {}, *holdBtn {}, *keyVelBtn {}, *resetDefaultBtn {};
     // piano roll overlays
     OverlayBox rangeBox;
     ValueField noteMin { "Lowest" }, noteMax { "Highest" };

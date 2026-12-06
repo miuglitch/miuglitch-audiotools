@@ -68,15 +68,16 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   Chords step plays single notes, an empty Arp step plays no arp. Painting a
   lane switches it on. The dice fills the grid steps with random highlighted
   entries and leaves about one in four empty.
-- **Manual** (Length row): the Scan knob (0–100%, automatable) becomes the
-  playhead. Notes play as it passes them, either way; the transport no longer
-  moves it. Clip length still applies.
+- **Length switch**: SYNC, FREE (ms / s) or MANUAL. In Manual the Scan knob
+  (0–100%, automatable; greyed out otherwise) becomes the playhead: notes play
+  as it passes them, either way, and the transport no longer moves it. The
+  clip length from Sync / Free still applies.
 - **Pitch Bend** tab: like Mod Wheel, sends pitch bend (−100%..+100%) once
   edited, and writes it into dragged clips.
 - **Step editing** (Chords / Arp tabs): drag a step to move it (also to
   another row), click it to delete it, drag its ends to lengthen or shorten it
   (the dragged step wins over its neighbours). Right-click still erases to
-  the grid.
+  the grid. Hold Alt while dragging to switch snap off.
 - **Editors** zoom on their own (independent of the piano roll), show the
   playhead, and have their own zoom-to-fit button.
 - **Tab lights**: every curve / lane tab has a small light next to its name.
@@ -97,9 +98,12 @@ Live can't load VST3 MIDI effects, so Splish registers as an instrument with MID
   drop by octaves). A block never holds more than 1,024 hits; above that the
   hits are thinned evenly, so dense patterns can't flood the host. Dragged
   clips still contain the plain notes.
-- **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets. The
-  preset list has "Set current as default" pinned at the bottom; that is saved
-  as Documents/MIUGLITCH/Splish/Default.splish and loaded by new instances.
+- **Presets**: SAVE / LOAD, stored in Documents/MIUGLITCH/Splish/Presets, or
+  a folder picked with "Select preset folder..." in the preset list. The list
+  starts with "Default preset" (what new instances load); "Set current as
+  default" overwrites it (Documents/MIUGLITCH/Splish/Default.splish). Settings
+  > Reset to default puts the built-in factory settings back (the old default
+  is kept as Default.splish.bak).
 
 Every field: drag up/down, mouse wheel, click to type, or focus it and type /
 use the arrow keys. Shift = fine. Double-click = default (toggles too). A field

@@ -175,6 +175,7 @@ SplishAudioProcessor::SplishAudioProcessor()
     hits.reserve (1100);
 
     noteEnd.fill (-1);
+    getStateInformation (factoryState);
     if (defaultPresetFile().existsAsFile())
         loadPreset (defaultPresetFile());
     startThread (juce::Thread::Priority::low);
@@ -334,10 +335,38 @@ void SplishAudioProcessor::setOverlayOpacity (float v)
     apvts.state.setProperty (kOverlayProp, juce::jlimit (0.0f, 1.0f, v), nullptr);
 }
 
-juce::File SplishAudioProcessor::presetFolder()
+juce::File SplishAudioProcessor::splishFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-               .getChildFile ("MIUGLITCH").getChildFile ("Splish").getChildFile ("Presets");
+               .getChildFile ("MIUGLITCH").getChildFile ("Splish");
+}
+
+juce::File SplishAudioProcessor::presetFolder()
+{
+    const auto chosen = getGlobalString ("presetFolder");
+    if (chosen.isNotEmpty() && juce::File::isAbsolutePath (chosen) && juce::File (chosen).isDirectory())
+        return juce::File (chosen);
+    return splishFolder().getChildFile ("Presets");
+}
+
+void SplishAudioProcessor::setPresetFolder (const juce::File& f)
+{
+    setGlobalString ("presetFolder", f.getFullPathName());
+}
+
+void SplishAudioProcessor::loadDefaultPreset()
+{
+    if (defaultPresetFile().existsAsFile() && loadPreset (defaultPresetFile()))
+        return;
+    setStateInformation (factoryState.getData(), (int) factoryState.getSize());
+}
+
+void SplishAudioProcessor::resetDefaultToFactory()
+{
+    setStateInformation (factoryState.getData(), (int) factoryState.getSize());
+    if (defaultPresetFile().existsAsFile())
+        defaultPresetFile().copyFileTo (defaultPresetFile().withFileExtension ("splish.bak"));   // one undo, just in case
+    savePreset (defaultPresetFile());
 }
 
 bool SplishAudioProcessor::savePreset (const juce::File& file)
@@ -365,7 +394,7 @@ bool SplishAudioProcessor::loadPreset (const juce::File& file)
 // Settings shared by every Splish instance (visual style), next to the presets.
 static juce::PropertiesFile& globalSettings()
 {
-    static juce::PropertiesFile file (SplishAudioProcessor::presetFolder().getParentDirectory().getChildFile ("Settings.xml"),
+    static juce::PropertiesFile file (SplishAudioProcessor::splishFolder().getChildFile ("Settings.xml"),
                                       [] { juce::PropertiesFile::Options o; o.storageFormat = juce::PropertiesFile::storeAsXML; o.millisecondsBeforeSaving = 0; return o; }());
     return file;
 }
@@ -383,9 +412,23 @@ void SplishAudioProcessor::setGlobalSetting (const juce::String& key, int value)
     f.saveIfNeeded();
 }
 
+juce::String SplishAudioProcessor::getGlobalString (const juce::String& key)
+{
+    return globalSettings().getValue (key);
+}
+
+void SplishAudioProcessor::setGlobalString (const juce::String& key, const juce::String& value)
+{
+    auto& f = globalSettings();
+    f.getFile().getParentDirectory().createDirectory();
+    f.setValue (key, value);
+    f.saveIfNeeded();
+}
+
+// fixed place, outside the (user-selectable) preset folder
 juce::File SplishAudioProcessor::defaultPresetFile()
 {
-    return presetFolder().getParentDirectory().getChildFile ("Default.splish");
+    return splishFolder().getChildFile ("Default.splish");
 }
 
 int SplishAudioProcessor::getCurveGrid (bool vertical) const
